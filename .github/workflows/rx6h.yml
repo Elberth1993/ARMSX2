@@ -1,0 +1,19 @@
+name: RX6H SDL Build
+
+# RX6H: compila so o frontend SDL arm64 (o do console) a cada push na branch rx6h.
+# USE_PERF_MAP: grava o mapa do JIT para o medidor (pcsx2/Placement/Rx6hProf.cpp).
+on:
+  push:
+    branches:
+      - rx6h
+  workflow_dispatch:
+
+jobs:
+  sdl:
+    uses: ./.github/workflows/linux_build_sdl.yml
+    with:
+      jobName: "RX6H SDL (arm64)"
+      artifactPrefixName: "rx6h-armsx2-sdl"
+      fetchTags: true
+      extraCmake: "-DUSE_PERF_MAP=ON"
+    secrets: inherit

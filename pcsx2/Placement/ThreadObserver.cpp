@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Placement/ThreadObserver.h"
+#include "Placement/Rx6hProf.h"
 #include "Placement/HostView.h"
 #include "Placement/PlacementApplier.h"
 #include "Placement/PlacementStore.h"
@@ -741,6 +742,7 @@ namespace ThreadObserver
 		// The thread inherited its creator's mask: it gets its own now, or before a plan the whole cpuset.
 		const u64 forced = s_forced[i].load(std::memory_order_relaxed);
 		Placement::SetAffinity(tid, forced != 0 ? forced : AppMask(role));
+		Rx6hProf::ThreadStart(RoleName(role)); // RX6H: medidor
 		// The IOP and GS back threads come and go with settings and renderers: the plan changes with them.
 		if (role == Role::IOP || role == Role::GSBack)
 			Placement::Replan();
@@ -748,6 +750,7 @@ namespace ThreadObserver
 
 	void UnregisterCallingThread(Role role)
 	{
+		Rx6hProf::ThreadStop(); // RX6H: medidor
 		{
 			// Only the thread that holds the slot clears it.
 			std::unique_lock lock(s_threads_mutex);

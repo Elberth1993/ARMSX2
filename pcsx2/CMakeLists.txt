@@ -226,6 +226,7 @@ set(pcsx2Sources
 	Pcsx2Config.cpp
 	PerformanceMetrics.cpp
 	Placement/HostView.cpp
+	Placement/Rx6hProf.cpp
 	Placement/ThreadObserver.cpp
 	PerGameOverrides.cpp
 	Placement/Placement.cpp
@@ -364,6 +365,7 @@ set(pcsx2Headers
 	Patch.h
 	PerformanceMetrics.h
 	Placement/HostView.h
+	Placement/Rx6hProf.h
 	Placement/ThreadObserver.h
 	PerGameOverrides.h
 	Placement/Placement.h

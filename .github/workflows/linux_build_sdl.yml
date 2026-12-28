@@ -29,6 +29,10 @@ on:
         required: false
         type: boolean
         default: false
+      extraCmake:
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build_sdl:
@@ -124,7 +128,8 @@ jobs:
             -DX11_API=OFF \
             -DWAYLAND_API=OFF \
             -DDISABLE_ADVANCE_SIMD=TRUE \
-            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
+            ${{ inputs.extraCmake }}
 
       - name: Build armsx2-sdl
         working-directory: build
