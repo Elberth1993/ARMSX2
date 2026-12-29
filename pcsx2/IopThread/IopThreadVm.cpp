@@ -16,6 +16,7 @@
 #include "IopHw.h"
 #include "IopMem.h"
 #include "IopThread/IopPlacement.h"
+#include "Placement/WaitPolicy.h"
 #include "IopThread/OwnerAsserts.h"
 #include "IopThread/SharedWord.h"
 #include "Patch.h"
@@ -271,6 +272,16 @@ namespace IopThread
 				static_cast<long long>(params.rx6h_slice_cap), static_cast<int>(params.rules.tight), static_cast<int>(g_rx6h_ee_wait_cycles),
 				EmuConfig.Speedhacks.iopThreadDeferSif ? 1 : 0);
 			params.idle_spin_ns = s_idle_spin_ns;
+			// RX6H: [EmuCore/Speedhacks] Rx6hIopWaitSpin = true keeps the idle IOP thread watching instead of going to sleep: the
+			// IOPForWork policy is forced to Spin (released by ResetWaitPolicy at VM shutdown) and the watch lasts 50 ms, so a
+			// sleep is left only for an EE that stopped. Read here, where the settings are read for the thread, and not in the
+			// Placement plan code, which can run under the settings lock.
+			if (s_mode == IopThreadMode::Threaded && Host::GetBaseBoolSettingValue("EmuCore/Speedhacks", "Rx6hIopWaitSpin", false))
+			{
+				Placement::ForceWaitPolicy(Placement::WaitGroup::IOPForWork, Placement::Wait::Spin);
+				params.idle_spin_ns = std::max<u32>(params.idle_spin_ns, 50000000u);
+				Console.WriteLn("IOP thread: RX6H idle IOP spins (watch %llu us)", static_cast<unsigned long long>(params.idle_spin_ns / 1000));
+			}
 			params.start_ee_cycle = cpuRegs.cycle;
 			params.start_iop_pos = IopPosition();
 			params.iop_now = IopTimeNow;

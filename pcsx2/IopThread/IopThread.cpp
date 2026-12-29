@@ -171,6 +171,9 @@ namespace IopThread
 			c->Reset();
 		for (detail::Counter& c : m_rx6h_lag_spin_us)
 			c.Reset();
+		m_rx6h_hold_entries.Reset();
+		m_rx6h_hold_behind_cycles.Reset();
+		m_rx6h_hold_catchup_ns.Reset();
 
 		// A hold that is live when the thread starts keeps it stopped: the IOP comes up held at the
 		// position it was given, so there is nothing to catch up and it touches nothing.
@@ -461,6 +464,10 @@ namespace IopThread
 		if (target == kNoHold)
 			return false;
 
+		// RX6H: how far behind the IOP was when the hold came, and how long it took to catch up (Stats::rx6h_hold_*).
+		const s64 rx6h_behind = static_cast<s64>(target - m_iop_pos);
+		const auto rx6h_begin = std::chrono::steady_clock::now();
+
 		// Catch up. Slices run exactly as in the normal loop, so the items stamped up to the
 		// target are applied on the way.
 		for (;;)
@@ -473,6 +480,10 @@ namespace IopThread
 			RunOneSlice(std::min(target, m_e2i.NextStamp()));
 		}
 		ApplyKicks();
+		m_rx6h_hold_entries.Add();
+		m_rx6h_hold_behind_cycles.Add(rx6h_behind > 0 ? static_cast<u64>(rx6h_behind) : 0);
+		m_rx6h_hold_catchup_ns.Add(static_cast<u64>(
+			std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - rx6h_begin).count()));
 
 		m_holds_entered.Add();
 		// Pairs with the acquire load of held_gen in AcquireHold(): everything this thread wrote is
@@ -1184,6 +1195,9 @@ namespace IopThread
 		s.slices = m_slices.Get();
 		for (int i = 0; i < 4; i++)
 			s.rx6h_lag_spin_us[i] = m_rx6h_lag_spin_us[i].Get();
+		s.rx6h_hold_entries = m_rx6h_hold_entries.Get();
+		s.rx6h_hold_behind_cycles = m_rx6h_hold_behind_cycles.Get();
+		s.rx6h_hold_catchup_ns = m_rx6h_hold_catchup_ns.Get();
 		s.items_applied = m_items_applied.Get();
 		s.parks = m_parks.Get();
 		s.holds_entered = m_holds_entered.Get();

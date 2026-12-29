@@ -403,6 +403,8 @@ namespace IopThread
 		u64 sleep_barrier_membarrier; // 1 if the sleep handshake uses membarrier, 0 if the fence
 		// RX6H: lag spins by wall time (EE): under 20 us, 20 to 100, 100 to 500, 500 and over
 		u64 rx6h_lag_spin_us[4];
+		// RX6H: holds the IOP thread answered, the EE cycles it was behind when each came (sum), and the time it took to catch up (sum)
+		u64 rx6h_hold_entries, rx6h_hold_behind_cycles, rx6h_hold_catchup_ns;
 	};
 
 	namespace detail
@@ -885,6 +887,7 @@ namespace IopThread
 		// IOP-thread private, with the IOP's counters, on lines of their own. The EE writes m_iop_pos only
 		// under a hold or while stopped.
 		alignas(kChannelLineSize) u64 m_iop_pos = 0;
+		detail::Counter m_rx6h_hold_entries, m_rx6h_hold_behind_cycles, m_rx6h_hold_catchup_ns; // RX6H: IOP thread, TryHold
 		detail::Counter m_slices, m_items_applied, m_parks, m_holds_entered, m_calls_posted, m_calls_cancelled;
 		detail::Counter m_i2e_full_waits, m_kicks_applied, m_idle_waits, m_idle_ns, m_sif_deferred_applied;
 	};
