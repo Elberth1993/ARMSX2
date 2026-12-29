@@ -1,0 +1,5 @@
+Diagnostico de nucleos (amostra a cada 2 s, so as amostras com jogo: soma dos 4 nucleos >= 200%)
+amostras 93 | uso medio dos 4 nucleos % 313 de 400 | temperatura media 71 C, maxima 80 C
+GPU MHz (amostras): {'400': 73, '480': 10, '580': 10}
+memoria MHz (amostras): {'528': 16, '666': 17, '924': 60}
+CPU real MHz (amostras): {'1392': 86, '1248': 2, '1296': 3, '1008': 2}

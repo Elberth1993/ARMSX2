@@ -1,0 +1,56 @@
+== ee_2899.bin: 41735 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: EMU 56.2%, JIT 34.1%, LIB 9.7%
+    14.7%  EMU _ZN9IopThread6Thread7LagSpinEmlb
+    12.4%  EMU _Z20_cpuEventTest_SharedIL13IopThreadMode2EEvv
+     6.7%  LIB libc.so.6
+     4.5%  EMU _Z11GetCPUTicksv
+     3.0%  EMU _Z15vifTransferLoopILi1EEvRPj
+     2.6%  LIB [anonima]
+     2.0%  JIT EE Dispatcher
+     1.8%  EMU _ZN9IopThread8LagRules5BoundEmbjjl
+     1.5%  EMU _ZN9IopThread12ReplyMonitor11OnEventTestEmbj
+     1.4%  EMU _ZN8Gif_Unit7ExecuteEbb
+     1.2%  EMU _Z12VIF1transferPjib
+     1.0%  EMU _Z10nVifUnpackILi1ELb0EEiPKh
+== gs_2923.bin: 28172 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: EMU 80.4%, LIB 19.6%
+    14.8%  LIB libvulkan_malisx2.so
+     9.5%  EMU _ZN10GSLineRuns7ConvertERKNS_5InputEP8GSVertexPSt6vectorImSaImEE
+     6.7%  EMU _ZN12GSRendererHW18ClearGSLocalMemoryERK8GSOffsetRK10GSVector4ijb
+     5.6%  EMU _ZN10isa_native22GSLocalMemoryFunctions10WriteImageILi19ELi16ELi16ELi8EEEvR13GSLocalMemory
+     4.6%  EMU _ZN12GSRendererHW4DrawEv
+     4.4%  LIB libc.so.6
+     2.8%  EMU _ZN12_GLOBAL__N_111HashManyCRCEPKPKhPmjj
+     2.7%  EMU _ZN18GSVertexKickKernel12DecideVectorILj3ELb1ELb1EEEvPKhmjjRKNS_12DecideBoundsEPmRNS_13Vec
+     2.2%  EMU _ZN18GSVertexKickKernel8RunChunkILj4ELN15GSVertexKernels12PackedLayoutE1EEE10GSVector4iPK1
+     2.2%  EMU _ZN7GSState8TransferILi3EEEvPKhj
+     2.1%  EMU _ZN18GSVertexKickKernel8RunChunkILj4ELN15GSVertexKernels12PackedLayoutE0EEE10GSVector4iPK1
+     1.4%  EMU _ZN10GSDeviceVK10DoRenderHWER14GSHWDrawConfig
+== iop_2935.bin: 42465 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: EMU 80.3%, JIT 13.3%, LIB 6.4%
+    45.1%  EMU _ZNSt17_Function_handlerIFvvEZN9IopThread6Thread5StartENS1_6ParamsEE3$_0E9_M_invokeERKSt9_
+    13.7%  EMU _ZN10isa_native19Rx6hSpuMixBlockImplEj
+     4.0%  LIB [vdso]
+     3.3%  JIT IOP Dispatcher
+     2.9%  EMU _ZN6V_Core8DoReverbE11StereoOut32
+     1.8%  LIB libc.so.6
+     1.3%  EMU _ZN10isa_native7spu2MixEv
+     1.3%  EMU _ZL11psxRcntSynci.llvm.6664341485358666650
+     1.3%  EMU _ZL8_rcntSeti.llvm.6664341485358666650
+     1.0%  EMU _Z13psxRcntUpdatev
+     0.9%  EMU _ZN9Threading8WorkSema19WaitForWorkWithSpinEv
+     0.9%  EMU _ZN9IopThread6Thread9PopDueE2IEmRNS_7E2IItemE
+== vu1_2902.bin: 12385 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: LIB 71.7%, EMU 19.9%, JIT 8.4%
+    68.1%  LIB [anonima]
+     6.3%  EMU _ZNSt17_Function_handlerIFvvEZN9VU_Thread4OpenEvE3$_0E9_M_invokeERKSt9_Any_data.llvm.28837
+     4.7%  EMU _ZN9Threading8WorkSema19WaitForWorkWithSpinEv
+     3.6%  LIB libc.so.6
+     2.3%  EMU _Z13mVUexecuteVU1jj
+     2.2%  JIT VIF_0000000D
+     1.9%  JIT VIF_0000002E
+     1.4%  JIT VU1StartFunc
+     1.2%  JIT VIF_00000005
+     1.1%  EMU _Z21mVUlookupProgTier_VU1jj  <-  JIT VU1StartFunc
+     0.7%  EMU _ZN11recMicroVU17ExecuteEj
+     0.6%  EMU _ZN8Gif_Path19ExecuteGSPacketMTVUEv

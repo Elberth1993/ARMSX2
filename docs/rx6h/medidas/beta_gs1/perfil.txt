@@ -1,0 +1,80 @@
+== ee_10570.bin: 57477 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: EMU 53.5%, JIT 36.4%, LIB 10.2%
+    12.9%  EMU _ZN9IopThread6Thread7LagSpinEmlb
+    12.5%  EMU _Z20_cpuEventTest_SharedIL13IopThreadMode2EEvv
+     7.1%  LIB libc.so.6
+     3.2%  EMU _Z15vifTransferLoopILi1EEvRPj
+     2.8%  LIB [anonima]
+     2.8%  EMU _Z11GetCPUTicksv
+     2.1%  JIT EE Dispatcher
+     1.7%  EMU _ZN9IopThread8LagRules5BoundEmbjjl
+     1.6%  EMU _ZN8Gif_Unit7ExecuteEbb
+     1.6%  EMU _ZN9IopThread12ReplyMonitor11OnEventTestEmbj
+     1.5%  EMU _Z12VIF1transferPjib
+     1.2%  EMU _Z10nVifUnpackILi1ELb0EEiPKh
+     1.0%  EMU _ZN8Gif_Path15ExecuteGSPacketERb
+     0.9%  EMU _ZN5DMACh8transferEPKcP8tDMA_TAG
+     0.9%  JIT EE_0010E898
+     0.8%  EMU _Z16vifFifoGoesFirsti
+     0.7%  EMU _Z14vifUnpackSetupILi1EEvPKj
+     0.6%  JIT EE_00183C4C
+== gs_10594.bin: 54828 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: EMU 77.4%, LIB 22.6%
+    16.8%  LIB libvulkan_malisx2.so
+     7.3%  EMU _ZN10GSLineRuns7ConvertERKNS_5InputEP8GSVertexPSt6vectorImSaImEE
+     5.4%  EMU _ZN12GSRendererHW18ClearGSLocalMemoryERK8GSOffsetRK10GSVector4ijb
+     5.2%  LIB libc.so.6
+     5.0%  EMU _ZN12GSRendererHW4DrawEv
+     4.6%  EMU _ZN10isa_native22GSLocalMemoryFunctions10WriteImageILi19ELi16ELi16ELi8EEEvR13GSLocalMemory
+     2.3%  EMU _ZN18GSVertexKickKernel12DecideVectorILj3ELb1ELb1EEEvPKhmjjRKNS_12DecideBoundsEPmRNS_13Vec
+     2.2%  EMU _ZN12GSRendererHW15DeriveDrawStateEPN14GSTextureCache6TargetES2_PNS0_6SourceERKN7GSState19
+     2.1%  EMU _ZN7GSState8TransferILi3EEEvPKhj
+     2.1%  EMU _ZN12_GLOBAL__N_111HashManyCRCEPKPKhPmjj
+     1.9%  EMU _ZN18GSVertexKickKernel8RunChunkILj4ELN15GSVertexKernels12PackedLayoutE0EEE10GSVector4iPK1
+     1.9%  EMU _ZN18GSVertexKickKernel8RunChunkILj4ELN15GSVertexKernels12PackedLayoutE1EEE10GSVector4iPK1
+     1.6%  EMU _ZN10GSDeviceVK10DoRenderHWER14GSHWDrawConfig
+     1.2%  EMU _ZN14GSTextureCache12LookupSourceEbRK10GIFRegTEX0RK10GIFRegTEXARK11GIFRegCLAMPRK10GSVector
+     1.1%  EMU _ZN4MTGSL16ThreadEntryPointEv.llvm.6179384476334891200
+     1.1%  EMU _ZN14GSTextureCache22InvalidateVideoMemFullERK8GSOffsetRK10GSVector4ib
+     1.1%  EMU _ZN12GSRendererHW9DrawStateEPN14GSTextureCache6TargetES2_PNS0_6SourceERKN7GSState19Texture
+     1.0%  EMU _ZN7GSState9FlushDrawENS_13GSFlushReasonEj
+== iop_10662.bin: 59959 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: EMU 81.4%, JIT 12.5%, LIB 6.1%
+    48.8%  EMU _ZNSt17_Function_handlerIFvvEZN9IopThread6Thread5StartENS1_6ParamsEE3$_0E9_M_invokeERKSt9_
+    12.3%  EMU _ZN10isa_native19Rx6hSpuMixBlockImplEj
+     3.8%  LIB [vdso]
+     3.1%  JIT IOP Dispatcher
+     2.5%  EMU _ZN6V_Core8DoReverbE11StereoOut32
+     1.6%  LIB libc.so.6
+     1.3%  EMU _ZN10isa_native7spu2MixEv
+     1.2%  EMU _ZL8_rcntSeti.llvm.6664341485358666650
+     1.1%  EMU _ZL11psxRcntSynci.llvm.6664341485358666650
+     0.9%  EMU _ZN9IopThread12_GLOBAL__N_119RunIopSliceThreadedEmm
+     0.9%  EMU _Z13psxRcntUpdatev
+     0.8%  EMU _ZN9IopThread6Thread9PopDueE2IEmRNS_7E2IItemE
+     0.8%  EMU _ZN9Threading8WorkSema19WaitForWorkWithSpinEv
+     0.8%  EMU _ZN9IopThread6Thread11RunOneSliceEm
+     0.7%  EMU _ZN10isa_native14ReverbUpsampleER6V_Core
+     0.7%  EMU _Z17Rx6hSpuTimeUpdatemb
+     0.6%  EMU _ZN10isa_native16ReverbDownsampleER6V_Coreb
+     0.5%  EMU _ZN10isa_native12_GLOBAL__N_110VoicesReadEjjj
+== vu1_10573.bin: 19754 amostras, perdidas 0 (o intervalo real depende do relogio do kernel)
+   por tipo: LIB 69.1%, EMU 21.1%, JIT 9.8%
+    65.5%  LIB [anonima]
+     6.2%  EMU _ZNSt17_Function_handlerIFvvEZN9VU_Thread4OpenEvE3$_0E9_M_invokeERKSt9_Any_data.llvm.28837
+     5.5%  EMU _ZN9Threading8WorkSema19WaitForWorkWithSpinEv
+     3.6%  LIB libc.so.6
+     2.5%  JIT VIF_0000000D
+     2.3%  EMU _Z13mVUexecuteVU1jj
+     1.8%  JIT VIF_0000002E
+     1.5%  JIT VIF_00000005
+     1.4%  JIT VU1StartFunc
+     1.3%  EMU _Z21mVUlookupProgTier_VU1jj  <-  JIT VU1StartFunc
+     0.6%  EMU _ZN11recMicroVU17ExecuteEj
+     0.6%  EMU _ZN8Gif_Path19ExecuteGSPacketMTVUEv
+     0.5%  JIT VU1_00000000
+     0.5%  EMU _Z11GetCPUTicksv
+     0.5%  JIT VIF_00000009
+     0.5%  JIT VIF_00000029
+     0.5%  JIT VIF_0000000C
+     0.4%  JIT VU1_000000C0
