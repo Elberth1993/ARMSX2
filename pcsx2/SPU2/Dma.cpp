@@ -95,6 +95,7 @@ void V_Core::LogAutoDMA(FILE* fp)
 
 void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not split stereo
 {
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas -- a memoria vai mudar
 	u32 spos = InputPosWrite & 0x100; // Starting position passed by TSA
 	bool leftbuffer = !(InputPosWrite & 0x80);
 
@@ -242,6 +243,7 @@ void V_Core::PlainDMAWrite(u16* pMem, u32 size)
 
 void V_Core::FinishDMAwrite()
 {
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas -- a memoria vai mudar
 	if (DMAPtr == nullptr)
 	{
 		DMAPtr = (u16*)iopPhysMem(MADR);

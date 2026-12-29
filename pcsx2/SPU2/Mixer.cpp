@@ -4,6 +4,7 @@
 #include "Host/AudioStream.h"
 #include "Host.h"
 #include "Placement/Rx6hProf.h"
+#include <cstdio>
 #include "common/ARCADE.h"
 #include "SPU2/Debug.h"
 #include "SPU2/defs.h"
@@ -464,6 +465,23 @@ namespace
 	};
 	LazyVoice s_lazy[2][V_Core::NumVoices];
 	int s_lazy_mode = -1; // 0 desligado, 1 ligado, 2 conferencia
+	u32 s_lazy_done = 0; // ultimo tick com as vozes dos dois cores ja mixadas
+
+	// As primeiras diferencas da conferencia, com o que for preciso para achar a causa.
+	void LazyNote(const char* kind, uint c, uint v, const V_Voice& vc, const LazyVoice& L, u32 t, u32 nexta0)
+	{
+		static int s_notes = 0;
+		if (s_notes >= 64 || !Rx6hProf::g_counting.load(std::memory_order_relaxed))
+			return;
+		s_notes++;
+		if (FILE* f = std::fopen("rx6h_prof/spu_lazy_bad.txt", "a"))
+		{
+			std::fprintf(f, "%s tick=%u core=%u voz=%u t-t0=%u next-t=%d never=%d NextA=%05x->%05x W-R=%d pitch=%04x LoopFlags=%02x\n", kind, t, c, v,
+				t - L.t0, static_cast<s32>(L.next - t), L.never ? 1 : 0, nexta0, vc.NextA,
+				static_cast<s32>(vc.DecPosWrite - vc.DecPosRead), vc.Pitch, static_cast<u8>(vc.LoopFlags));
+			std::fclose(f);
+		}
+	}
 
 	__forceinline u32 LazyPitch(const V_Voice& vc)
 	{
@@ -530,7 +548,7 @@ void Rx6hSpuLazySyncImpl()
 			if (s_lazy_mode == 1)
 			{
 				V_Voice& vc = Cores[c].Voices[v];
-				LazyAt(vc, L, Cycles + 1, vc.SP, vc.DecPosRead);
+				LazyAt(vc, L, s_lazy_done + 1, vc.SP, vc.DecPosRead);
 			}
 			L.valid = false;
 		}
@@ -585,12 +603,18 @@ static __forceinline bool LazyMixVoice(uint coreidx, uint voiceidx, const IrqWat
 			u32 rd;
 			LazyAt(vc, L, t, sp, rd);
 			if (sp != vc.SP || rd != vc.DecPosRead)
+			{
 				Rx6hProf::Count(Rx6hProf::SpuLazyBad);
+				LazyNote("sp/rd", coreidx, voiceidx, vc, L, t, nexta);
+			}
 		}
 		playing = MixVoice(coreidx, voiceidx, irq, voiceOut);
 		if (quiet && (vc.NextA != nexta || vc.LoopStartA != lsa || vc.DecPosWrite != wr || thiscore.Regs.ENDX != endx ||
 						 vc.LoopFlags != flags))
+		{
 			Rx6hProf::Count(Rx6hProf::SpuLazyBad);
+			LazyNote(vc.LoopFlags != flags ? "flags" : (vc.NextA != nexta ? "nexta" : "outro"), coreidx, voiceidx, vc, L, t, nexta);
+		}
 		LazyRebase(vc, L, t + 1);
 		return true;
 	}
@@ -645,6 +669,8 @@ static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx, c
 	}
 	vst1_s32(&dest.Dry.Left, dry);
 	vst1_s32(&dest.Wet.Left, wet);
+	if (coreidx == 1)
+		s_lazy_done = Cycles; // RX6H: vozes paradas preguicosas
 #else
 	for (uint voiceidx = 0; voiceidx < V_Core::NumVoices; ++voiceidx)
 	{
@@ -662,6 +688,10 @@ static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx, c
 		dest.Wet.Left += VVal.Left & thiscore.VoiceGates[voiceidx].WetL;
 		dest.Wet.Right += VVal.Right & thiscore.VoiceGates[voiceidx].WetR;
 	}
+#endif
+#if !defined(__aarch64__)
+	if (coreidx == 1)
+		s_lazy_done = Cycles; // RX6H: vozes paradas preguicosas
 #endif
 }
 
