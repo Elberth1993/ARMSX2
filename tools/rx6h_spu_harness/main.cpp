@@ -5,12 +5,19 @@
 #include "SPU2/spu2.h"
 #include "SPU2/regs.h"
 #include "R3000A.h"
+#include "IopHw.h"
+#include "IopMem.h"
 #include "SaveState.h"
 #include "Placement/Rx6hProf.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <csignal>
+#include <execinfo.h>
+#include <unistd.h>
+#include "SPU2/defs.h"
+static void rx6h_segv(int){ for (int c = 0; c < 2; c++) std::fprintf(stderr, "c%d ptr %p prog %u left %u idt %u adma %x pos %u\n", c, (void*)Cores[c].DMAPtr, Cores[c].InputDataProgress, Cores[c].InputDataLeft, Cores[c].InputDataTransferred, Cores[c].AutoDMACtrl, Cores[c].InputPosWrite); void* b[32]; int n = backtrace(b, 32); backtrace_symbols_fd(b, n, 2); _exit(139); }
 
 extern uint64_t g_h_irq[3];
 extern int g_h_lazy, g_h_blocks;
@@ -82,16 +89,22 @@ int main(int argc, char** argv)
 	const int prof = argc > 5 ? std::atoi(argv[5]) : static_cast<int>(rr(4));
 	const bool x8 = prof == 4;
 	const int save_at = argc > 6 ? std::atoi(argv[6]) : -1; // salva e carrega o estado do SPU2 neste evento
-	static const Profile profs[6] = {
+	const bool rev = prof == 6 || prof == 7; // 7: o mesmo sem IRQ e com passos longos (para entrar em bloco), reverb sempre em 0x400-0xFFF
+	const bool rev_irq = prof == 6; // os casos do revisor: IRQ no StartA depois de KeyOn, MADR lido, reverb desligado com ESA baixo, troca para PS1
+	const int ps1_at = rev ? static_cast<int>(1 + (std::strtoull(argv[1], nullptr, 10) * 2654435761u) % static_cast<u32>(events)) : -1; // troca para PS1 (HwWrite)
+	static const Profile profs[8] = {
 		{0, 0, 0, 0, 30, 2, 1500, 550, 120}, // tranquilo: sem IRQ, sem perigo
 		{30, 10, 50, 5, 40, 5, 3000, 550, 160}, // misto
 		{70, 30, 70, 15, 50, 10, 800, 550, 200}, // agressivo
 		{10, 5, 30, 0, 80, 1, 20000, 550, 320}, // leituras frequentes, passos longos
 		{0, 0, 30, 0, 100, 0, 1536, 985, 13}, // parecido com o X8: IOP a cada tick, poucas escritas
 		{0, 0, 0, 0, 100, 0, 1536, 985, 13}, // o mesmo, sem reverb (amostras fora da area do reverb, como num jogo)
+		{60, 10, 30, 0, 60, 3, 1536, 700, 150}, // revisor
+		{0, 10, 50, 0, 60, 3, 8000, 300, 150}, // revisor, em bloco
 	};
 	const Profile& P = profs[prof];
 
+	std::signal(SIGSEGV, rx6h_segv);
 	Rx6hProf::g_counting.store(true);
 	SPU2::Reset(false);
 	psxRegs.cycle = 1000;
@@ -137,7 +150,8 @@ int main(int argc, char** argv)
 		W(c, REG_S_VMIXEL + 2, 0xFF);
 		W(c, REG_S_VMIXER, 0xFFFF);
 		W(c, REG_S_VMIXER + 2, 0xFF);
-		const u32 esa = (0x40000 + rr(0x80000)) & ~7u;
+		// revisor: metade das vezes o reverb cai em 0x400-0xFFF (ligado ou nao; EVOL continua 0x2000)
+		const u32 esa = (prof == 7 || (rev && rr(2))) ? ((0x400 + rr(0xC00)) & ~7u) : ((0x40000 + rr(0x80000)) & ~7u);
 		WA(c, REG_A_ESA, esa);
 		WA(c, REG_A_EEA, (esa + 0x1FFFF) | 0x1FFFF);
 		for (u32 v = 0; v < 24; v++)
@@ -164,8 +178,8 @@ int main(int argc, char** argv)
 
 	uint64_t h_reads = 1469598103934665603ull, h_irq = 1469598103934665603ull;
 	u32 nreads = 0;
-	static u16 alloc[65536];
-	for (int i = 0; i < 65536; i++)
+	static u16 alloc[1 << 22]; // como a RAM da IOP: o SPU2 pode ler alem do pedaco mandado
+	for (int i = 0; i < (1 << 22); i++)
 		alloc[i] = static_cast<u16>(rnd());
 
 	// Streaming por DMA automatico (como o X8): liga o ADMAS e manda um pedaco; o proximo vai quando chega a
@@ -211,6 +225,16 @@ int main(int argc, char** argv)
 			SPU2freeze(FreezeAction::Load, &fd);
 			SPU2freezeVoiceBlocks(FreezeAction::Load, &vb);
 		}
+		if (e == ps1_at && !std::getenv("RX6H_NOPS1"))
+		{
+			// Como HwWrite.cpp na troca para PS1: poe em dia, psxReset (zera o relogio), SPU2::Reset(true), relogio de volta.
+			SPU2::Rx6hCatchUp();
+			const u32 cyc = psxRegs.cycle;
+			psxRegs.cycle = 0;
+			SPU2::Reset(true);
+			psxRegs.cycle = cyc;
+			h_reads = h_mix(h_reads, 0xB5u);
+		}
 		for (u32 c = 0; c < 2; c++)
 		{
 			if (stream[c] && g_h_irq[1 + c] != fed_irq[c])
@@ -224,9 +248,12 @@ int main(int argc, char** argv)
 		const u32 c = rr(2);
 		const u32 v = rr(24);
 		const u32 k = rr(1000);
+		if (std::getenv("RX6H_EV") && e >= std::atoi(std::getenv("RX6H_EV"))) std::fprintf(stderr, "ev %d k=%u c=%u v=%u cyc=%llu\n", e, k, c, v, (unsigned long long)psxRegs.cycle);
 		if (k < static_cast<u32>(P.async_pm))
 		{
 			SPU2async();
+			if (rev)
+				h_reads = h_mix(h_reads, (static_cast<uint64_t>(HW_DMA4_MADR) << 32) | HW_DMA7_MADR); // a IOP le o MADR direto
 		}
 		else if (k < static_cast<u32>(P.async_pm + P.read_pm))
 		{
@@ -262,7 +289,17 @@ int main(int argc, char** argv)
 		else
 		{
 			const u32 w = rr(100);
-			if (w < 25)
+			if (rev_irq && w < 10)
+			{
+				// IRQ no StartA de uma voz e KeyOn nela, e logo um SPU2async no mesmo tick (0 ticks devidos)
+				const u32 ssa = (static_cast<u32>(R(c, REG_VA_SSA + v * 12) & 0xF) << 16) | R(c, REG_VA_SSA + v * 12 + 2);
+				W(c, REG_C_ATTR, static_cast<u16>(0x8000 | (rr(64) << 8) | (rr(2) ? 0x80 : 0) | 0x40));
+				WA(c, REG_A_IRQA, ssa + rr(3) * 8 * rr(2));
+				W(c, REG_S_KON + 2 * (v >> 4), static_cast<u16>(1u << (v & 15)));
+				psxRegs.cycle += 1 + rr(40);
+				SPU2async();
+			}
+			else if (w < 25)
 			{
 				u32 bits = rnd() & rnd() & rnd();
 				if (prof == 5)
@@ -303,8 +340,9 @@ int main(int argc, char** argv)
 			}
 			else if (w < 83 && rr(100) < static_cast<u32>(P.mod_pct) * 5)
 				W(c, (rr(2) ? REG_S_PMON : REG_S_NON) + 2 * rr(2), static_cast<u16>(rnd() & rnd()));
-			else if (w < 88 && rr(100) < static_cast<u32>(P.dma_pct) * 10)
+			else if (w < 88 && rr(100) < static_cast<u32>(P.dma_pct) * 10 && !(Cores[c].AutoDMACtrl & (c + 1)))
 			{
+				// (num core em auto-DMA um DMA solto de tamanho qualquer faz o SPU2 original ler sem fim: um jogo nao faz)
 				// DMA de escrita pequena num endereco aleatorio
 				WA(c, REG_A_TSA, rand_addr());
 				const u32 n = 8 + rr(256);

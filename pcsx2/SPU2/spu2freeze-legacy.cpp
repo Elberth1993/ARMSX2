@@ -484,6 +484,7 @@ s32 SPU2freezeLegacy(const void* data, size_t size)
 	}
 
 	lClocks = psxRegs.cycle;
+	Rx6hSpuLazyReset(); // RX6H: estado novo -- vozes preguicosas, horizonte e adiamento da linha do tempo antiga descartados
 
 	return 0;
 }

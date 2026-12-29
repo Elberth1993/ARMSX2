@@ -194,6 +194,10 @@ void _hwWrite32( u32 mem, u32 value )
 						// has the EE core regenerate its dispatcher for Off.
 						IopBridge::Ps1Switch ps1_switch;
 						u64 cycle = psxRegs.cycle;
+						// RX6H som em blocos: os ticks adiados saem agora (ate a ultima chamada ao SPU2, como no original), antes do
+						// psxReset zerar o relogio.
+						if (!Arcade::IsActive())
+							SPU2::Rx6hCatchUp();
 						//pgifInit();
 						psxReset();
 						// An arcade board has no PS1 mode: keep its clocks and CD speed (PCSX2x6).

@@ -206,6 +206,7 @@ namespace GSRunsPolicy
 		{"Adreno 740", "740", 900.0f, 38.0f, "the 650's, not measured"},
 		{"Mali-G615", "G615", 200.0f, 76.0f, "measured, merged 3.57 ms against split 1.81"},
 		{"Mali-G57", "G57", 2300.0f, 300.0f, "measured at 1x, merged 5.64 ms against split 4.20"},
+		{"Mali-G31", "G31", 2300.0f, 300.0f, "the G57's, not measured (RX6H)"},
 	};
 	inline constexpr DeviceClass DEVICE_CLASS_DEFAULT = {"other", "", 900.0f, 38.0f, "the 650's, not measured"};
 
@@ -213,7 +214,9 @@ namespace GSRunsPolicy
 	{
 		for (const DeviceClass& c : DEVICE_CLASSES)
 		{
-			if (device_name && std::strstr(device_name, c.match))
+			// O nome casa so inteiro no fim do numero: "G31" nao pega "Mali-G310".
+			const char* at = device_name ? std::strstr(device_name, c.match) : nullptr;
+			if (at && !(at[std::strlen(c.match)] >= '0' && at[std::strlen(c.match)] <= '9'))
 				return c;
 		}
 		return DEVICE_CLASS_DEFAULT;

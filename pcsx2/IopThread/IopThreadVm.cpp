@@ -496,6 +496,16 @@ namespace IopThread
 		return g_thread.GetStats();
 	}
 
+	LagRulesStats GetLagRulesStats()
+	{
+		return g_thread.Rules().Stats();
+	}
+
+	LagRulesConfig GetLagRulesConfig()
+	{
+		return g_thread.Rules().Config();
+	}
+
 	namespace
 	{
 		ViolationHandler s_violation_handler = &FailOnViolation;

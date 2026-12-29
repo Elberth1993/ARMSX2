@@ -366,4 +366,8 @@ namespace IopThread
 
 	/// The thread object's counters (handoffs and so on), for the run reports.
 	Stats GetStats();
+
+	/// RX6H medidor: as estatísticas e a configuração das regras do limite (por que o EE esperou a IOP).
+	LagRulesStats GetLagRulesStats();
+	LagRulesConfig GetLagRulesConfig();
 } // namespace IopThread

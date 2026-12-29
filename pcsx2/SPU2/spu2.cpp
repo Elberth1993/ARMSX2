@@ -352,9 +352,16 @@ void SPU2::InternalReset(bool psxmode)
 	}
 }
 
+void SPU2::Rx6hCatchUp()
+{
+	Rx6hSpuCatchUp();
+}
+
 void SPU2::Reset(bool psxmode)
 {
-	Rx6hSpuLazyReset(); // RX6H: vozes paradas preguicosas
+	// RX6H: vozes paradas preguicosas -- em dia antes do reset (o Init nao zera todos os campos da voz, e o original os tem
+	// calculados ate aqui); so carregar estado descarta sem calcular.
+	Rx6hSpuLazySync();
 	InternalReset(psxmode);
 	UpdateSampleRate();
 }

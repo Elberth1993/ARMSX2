@@ -9,6 +9,7 @@
 #include "GS/Renderers/Common/GSMeasurementOverrides.h"
 #include "GS/Renderers/Common/GSRowEmitter.h"
 #include "GS/GSPerfMon.h"
+#include "Host.h"
 
 #include "common/Console.h"
 
@@ -116,10 +117,20 @@ GSRunEmitterVK::GSRunEmitterVK(GSDeviceVK* dev)
 	}
 	// Otherwise device capability decides, not the vendor: the per-row textures need non-uniform indexing into a runtime array,
 	// and the groups' blend ways need the second fragment output.
-	if (!dev->m_optional_extensions.vk_ext_descriptor_indexing || !dev->m_features.dual_source_blend)
+	// RX6H: sem descriptor indexing (Mali-G31), o grupo fica com uma textura so: junta as linhas seguidas que amostram a
+	// mesma textura com o mesmo sampler, sem indice variavel no shader. Chave [EmuCore/GS] Rx6hRunsOneTexture.
+	if (!dev->m_optional_extensions.vk_ext_descriptor_indexing)
 	{
-		Console.WriteLn("VK: run program off: %s", !dev->m_optional_extensions.vk_ext_descriptor_indexing ?
-			"no descriptor indexing" : "no dual-source blending");
+		if (!Host::GetBaseBoolSettingValue("EmuCore/GS", "Rx6hRunsOneTexture", true))
+		{
+			Console.WriteLn("VK: run program off: no descriptor indexing (Rx6hRunsOneTexture off)");
+			return;
+		}
+		m_single = true;
+	}
+	if (!dev->m_features.dual_source_blend)
+	{
+		Console.WriteLn("VK: run program off: no dual-source blending");
 		return;
 	}
 	m_run_program = Init();
@@ -176,9 +187,9 @@ bool GSRunEmitterVK::Init()
 	m_source = std::move(*src);
 
 	// A group's texture array is bounded by what one stage may sample from one set.
-	m_max_textures = std::min({MAX_TEXTURES, limits.maxPerStageDescriptorSamplers, limits.maxPerStageDescriptorSampledImages,
+	m_max_textures = m_single ? 1u : std::min({MAX_TEXTURES, limits.maxPerStageDescriptorSamplers, limits.maxPerStageDescriptorSampledImages,
 		limits.maxDescriptorSetSamplers, limits.maxDescriptorSetSampledImages, limits.maxPerStageResources - 8});
-	if (m_max_textures < 8)
+	if (!m_single && m_max_textures < 8)
 	{
 		Console.WriteLn("VK: run program off: %u samplers per stage", m_max_textures);
 		return false;
@@ -197,7 +208,8 @@ bool GSRunEmitterVK::Init()
 			VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO_EXT, nullptr, 1, &flags};
 		const VkDescriptorSetLayoutBinding binding = {
 			0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, m_max_textures, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-		const VkDescriptorSetLayoutCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, &bfci, 0, 1, &binding};
+		// Uma textura so: sempre escrita (um grupo sem textura leva a nula), sem binding flags (sao do descriptor indexing).
+		const VkDescriptorSetLayoutCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, m_single ? nullptr : &bfci, 0, 1, &binding};
 		if (vkCreateDescriptorSetLayout(device, &ci, nullptr, &m_set1_layout) != VK_SUCCESS)
 			return false;
 	}
@@ -210,7 +222,7 @@ bool GSRunEmitterVK::Init()
 	m_bases.textures.reserve(m_max_textures);
 	m_image_infos.reserve(m_max_textures);
 
-	m_vs = g_vulkan_shader_cache->GetVertexShader(m_dev->RunsShaderSource(true, std::string(), m_source));
+	m_vs = g_vulkan_shader_cache->GetVertexShader(m_dev->RunsShaderSource(true, std::string(), m_source, !m_single));
 	if (!m_vs)
 	{
 		Console.Error("VK: the run vertex program did not compile");
@@ -220,6 +232,8 @@ bool GSRunEmitterVK::Init()
 	m_class = &GSRunsPolicy::DeviceClassFor(m_dev->m_device_properties.deviceName);
 	m_one_call = m_dev->GetMobileDriverProfile().HasBug(DriverBug::BrokenMixedSamplingDerivatives);
 	m_fetch = m_dev->GetMobileDriverProfile().HasBug(DriverBug::StallsOnFilteredRunSampling);
+	if (m_single)
+		Console.WriteLn("VK: run program on with one texture a group (no descriptor indexing)");
 	Console.WriteLn("VK: run program on, up to %u textures a group, groups open at %u rows, split rule of class %s (%s), %s%s",
 		m_max_textures, GSRunsPolicy::INTERIM_OPENING_ROWS, m_class->name, m_class->source,
 		m_one_call ? "one sampling call a group" : "mixed sampling calls",
@@ -724,13 +738,15 @@ VkShaderModule GSRunEmitterVK::GetFragmentShader(u32 variant, u32 spec)
 	defines += "#define RUN_ZFLOOR " + std::to_string((variant >> 2) & 1) + "\n";
 	if (m_fetch)
 		defines += "#define RUN_FETCH 1\n";
+	if (m_single)
+		defines += "#define RUN_SINGLE_TEXTURE 1\n";
 	for (u32 i = 0; i < GSRunsPolicy::NUM_STATES; i++)
 	{
 		const u32 v = (spec >> (4 * i)) & 0xF;
 		if (v != 0xF)
 			defines += "#define RUN_C_" + std::string(GSRunsPolicy::STATE_NAME[i]) + " " + std::to_string(v) + "\n";
 	}
-	VkShaderModule mod = g_vulkan_shader_cache->GetFragmentShader(m_dev->RunsShaderSource(false, defines, m_source));
+	VkShaderModule mod = g_vulkan_shader_cache->GetFragmentShader(m_dev->RunsShaderSource(false, defines, m_source, !m_single));
 	if (!mod)
 		pxFailRel("VK: a run program did not compile");
 	std::unique_lock lock(m_fs_mutex);

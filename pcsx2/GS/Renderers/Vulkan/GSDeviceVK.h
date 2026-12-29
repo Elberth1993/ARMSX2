@@ -1585,7 +1585,7 @@ private:
 	u64 m_row_sampler_key = ~0ull;
 	VkSampler m_row_sampler = VK_NULL_HANDLE;
 	/// A run program's source: the shared header with the non-uniform indexing extension, the stage, then defines.
-	std::string RunsShaderSource(bool vertex, const std::string& defines, const std::string& source) const;
+	std::string RunsShaderSource(bool vertex, const std::string& defines, const std::string& source, bool nonuniform = true) const;
 
 	/// GSAlphaBitLogicOp: the destination-alpha stencil copy that DATE draws with
 	/// GSHWDrawConfig::date_copy share, while it stays true. Valid only inside the pass it was

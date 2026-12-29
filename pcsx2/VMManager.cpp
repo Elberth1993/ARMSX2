@@ -32,6 +32,7 @@
 #include "IopBios.h"
 #include "IopThread/IopPlacement.h"
 #include "IopThread/IopThreadVm.h"
+#include "IopThread/IopBridge.h"
 #include "MTGS.h"
 #include "MTVU.h"
 #include "PINE.h"
@@ -3346,6 +3347,12 @@ void VMManager::Reset()
 	mmap_ResetBlockTracking();
 	memSetExtraMemMode(EmuConfig.Cpu.ExtraMemory);
 	vuAotResetStickyTripwire();
+	// RX6H som em blocos: os ticks adiados saem antes do cpuReset (que zera o relogio da IOP), como o original os
+	// calculou; com a IOP parada, pois o estado e dela.
+	{
+		IopBridge::EmuHold hold(IopThread::HoldKind::Lifecycle);
+		SPU2::Rx6hCatchUp();
+	}
 	// The reset puts the IOP back in PS2 mode, so a VM that a PS1 game demoted to Off gets its IOP
 	// thread back. The mode is chosen before the recompilers are reset, which generates the EE
 	// dispatcher for it.

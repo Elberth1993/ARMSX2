@@ -655,6 +655,8 @@ extern bool Rx6hSpuMixBlock(u32 n);
 extern bool Rx6hSpuReadNeedsMix(u32 mem);
 extern void Rx6hSpuTimeUpdate(u64 cClocks, bool may_defer);
 extern void Rx6hSpuBlocksInvalidate();
+extern void Rx6hSpuCatchUp();
+extern void Rx6hSpuDeferDrop();
 extern void SetIrqCallDMA(int core);
 extern void ClearIrqCallDMA(); // Forgets the interrupts that wait for the end of a DMA.
 extern void StartVoices(int core, u32 value);

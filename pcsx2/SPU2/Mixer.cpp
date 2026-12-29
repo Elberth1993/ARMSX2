@@ -1136,6 +1136,14 @@ static u32 SafeTicks(u32 cap, Rx6hProf::Counter& why)
 		why = Rx6hProf::SpuHzPlayMode;
 		return 0;
 	}
+	// KeyOn/KeyOff escrito e ainda nao aplicado (TimeUpdate com 0 ticks devidos): a voz parte do StartA no proximo
+	// tick, e as contas abaixo olham o NextA de agora; o IRQ no StartA sairia tarde. Nada se adia.
+	for (uint c = 0; c < 2; c++)
+		if (Cores[c].KeyOn || Cores[c].KeyOff)
+		{
+			why = Rx6hProf::SpuHzKey;
+			return 0;
+		}
 	u32 safe = cap;
 	why = Rx6hProf::SpuHzCap;
 	const u32 pos = OutPos; // OutPos do proximo tick
@@ -1155,9 +1163,10 @@ static u32 SafeTicks(u32 cap, Rx6hProf::Counter& why)
 		// Troca de metade do anel do auto-DMA (ReadInput: OutPos 0, 0x80, 0x100, 0x180).
 		if (core.InputDataLeft >= 0x100 || (core.AutoDMACtrl & (c + 1)))
 			cut((0x80 - (pos & 0x7F)) & 0x7F, Rx6hProf::SpuHzAdma);
-		// Fim da transferencia simulada (ReadInput: interrupcao do DMA quando chega a 0).
+		// Transferencia simulada em curso (ReadInput): a cada tick soma no MADR (HW_DMA4/7_MADR, que a IOP le
+		// direto, sem passar pelo SPU2read) e, quando chega a 0, a interrupcao do DMA. Nada se adia.
 		if (core.InputDataTransferred)
-			cut((core.InputDataTransferred + 0x17F) / 0x180 - 1, Rx6hProf::SpuHzIdt);
+			cut(0, Rx6hProf::SpuHzIdt);
 	}
 	for (uint i = 0; i < 2; i++)
 	{
@@ -1211,8 +1220,9 @@ static bool BlockOk(u32 n)
 			if (vc.Modulated || (vc.Noise && vc.ADSR.Phase > V_ADSR::PHASE_STOPPED))
 				return false;
 		}
-		// O reverb le a sua area a cada tick; se ela cair onde as vozes escrevem (0x400-0xFFF), a ordem importa.
-		if (core.FxEnable && RangeHits(core.EffectsStartA & 0xFFFF8, (core.EffectsEndA - (core.EffectsStartA & 0xFFFF8)) + 1, 0x400, 0x1000))
+		// O reverb le a sua area a cada tick, ligado ou nao (so a escrita depende do FxEnable, e o RV entra na
+		// saida sempre); se ela cair onde as vozes escrevem (0x400-0xFFF), a ordem importa.
+		if (RangeHits(core.EffectsStartA & 0xFFFF8, (core.EffectsEndA - (core.EffectsStartA & 0xFFFF8)) + 1, 0x400, 0x1000))
 			return false;
 	}
 	// Nenhuma voz pode ler o que o bloco escreve: saidas e entrada (0x400-0x27FF) e o reverb ligado.
@@ -1235,11 +1245,11 @@ static bool BlockOk(u32 n)
 // bloco nao pode ser voz por voz.
 bool Rx6hSpuMixBlockImpl(u32 n)
 {
-	if (n > kBlockMax || !BlockOk(n))
-		return false;
 	if (s_lazy_mode < 0)
 		s_lazy_mode = Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoices", true) ?
 						  (Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoicesCheck", false) ? 2 : 1) : 0;
+	if (n > kBlockMax || !BlockOk(n))
+		return false;
 
 	const u32 c0 = Cycles;
 	const u16 o0 = OutPos;
@@ -1384,6 +1394,7 @@ void Rx6hSpuLazyReset()
 {
 	MULTI_ISA_SELECT(Rx6hSpuLazyResetImpl)();
 	Rx6hSpuBlocksInvalidate();
+	Rx6hSpuDeferDrop(); // so o carregar estado chama (spu2.cpp): o adiamento antigo nao vale mais
 }
 
 u32 Rx6hSpuSafeTicks(u32 cap)

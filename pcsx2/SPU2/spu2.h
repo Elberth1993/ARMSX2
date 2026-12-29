@@ -28,6 +28,10 @@ void Close();
 /// Reset, rebooting VM or going into PSX mode.
 void Reset(bool psxmode);
 
+/// RX6H som em blocos: calcula os ticks adiados ate a ultima chamada adiada, como o original fez nela (antes de um reset
+/// que muda o relogio ou o estado do SPU2). Sem nada adiado, nada.
+void Rx6hCatchUp();
+
 /// Identifies any configuration changes and applies them.
 void CheckForConfigChanges(const Pcsx2Config& old_config);
 

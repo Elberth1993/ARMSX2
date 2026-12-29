@@ -318,9 +318,13 @@ static constexpr int SanityInterval = 4800;
 static int s_blocks_on = -1;
 static u32 s_block_ticks = 800;
 static u32 s_safe_ticks = 0;
+// A ultima chamada adiada (o original teria calculado ate ela ali): Rx6hSpuCatchUp.
+static bool s_defer_pending = false;
+static u64 s_defer_cycle = 0;
 
 __forceinline void TimeUpdate(u64 cClocks)
 {
+	s_defer_pending = false;
 	u32 dClocks = cClocks - lClocks;
 
 	// Sanity Checks:
@@ -411,7 +415,7 @@ void Rx6hSpuTimeUpdate(u64 cClocks, bool may_defer)
 	if (s_blocks_on < 0)
 	{
 		s_blocks_on = Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hSpuBlocks", true) ? 1 : 0;
-		s_block_ticks = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("EmuCore/SPU2", "Rx6hSpuBlockTicks", 800), 1, 1024));
+		s_block_ticks = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("EmuCore/SPU2", "Rx6hSpuBlockTicks", 800), 1, 1023)); // o bloco e o teto + 1 (ate 1024)
 	}
 	if (!may_defer || !s_blocks_on)
 	{
@@ -443,13 +447,37 @@ void Rx6hSpuTimeUpdate(u64 cClocks, bool may_defer)
 		}
 	}
 	Rx6hProf::Count(Rx6hProf::SpuDeferred);
+	s_defer_pending = true;
+	s_defer_cycle = cClocks;
 	CheckDMAProgress(0);
 	CheckDMAProgress(1);
+}
+
+// RX6H: som em blocos -- antes de um reset (troca para PS1, reset da maquina): calcula so os ticks adiados, ate a ultima
+// chamada adiada e com o relogio dela, como o original fez naquela chamada. O que vem depois dela o original tambem
+// calcula so na proxima chamada. Sem nada adiado (blocos desligados) nao faz nada.
+void Rx6hSpuCatchUp()
+{
+	if (!s_defer_pending)
+		return;
+	s_defer_pending = false;
+	const u64 now = psxRegs.cycle;
+	if (now < s_defer_cycle) // o relogio ja voltou (nao deveria): nada a refazer com ele
+		return;
+	psxRegs.cycle = s_defer_cycle;
+	TimeUpdate(s_defer_cycle);
+	psxRegs.cycle = now;
 }
 
 void Rx6hSpuBlocksInvalidate()
 {
 	s_safe_ticks = 0;
+}
+
+// Carregar estado: o adiamento era da linha do tempo antiga (o lClocks carregado ja diz o que falta calcular).
+void Rx6hSpuDeferDrop()
+{
+	s_defer_pending = false;
 }
 
 __forceinline void UpdateSpdifMode()

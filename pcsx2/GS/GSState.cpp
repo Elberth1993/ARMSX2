@@ -3,6 +3,7 @@
 
 #include "DebugTools/PineDraw.h"
 #include "GS/GSState.h"
+#include "Placement/Rx6hProf.h"
 #include "DebugTools/PinePacket.h"
 #include "GS/GSDump.h"
 #include "GS/GSFieldShow.h"
@@ -4039,6 +4040,29 @@ void GSState::FlushDraw(GSFlushReason reason, u32 unused_prim)
 
 		// A draw left open past a primitive that is not drawn ends for the registers that differed there.
 		m_state_flush_reason = m_draw_open_past_undrawn ? GSFlushReason::CONTEXTCHANGE : reason;
+
+		// RX6H: medidor do GS em blocos -- o lote, o tamanho e por que fechou.
+		if (Rx6hProf::g_counting.load(std::memory_order_relaxed))
+		{
+			Rx6hProf::Count(Rx6hProf::GsDraws);
+			Rx6hProf::Count(Rx6hProf::GsDrawIndices, m_index->tail);
+			const u32 n = m_index->tail;
+			Rx6hProf::Count(n <= 6 ? Rx6hProf::GsLot1_6 : n <= 60 ? Rx6hProf::GsLot7_60 : n <= 600 ? Rx6hProf::GsLot61_600 : Rx6hProf::GsLot601_up);
+			const u32 prim = m_prev_env.PRIM.PRIM;
+			Rx6hProf::Count(prim == GS_POINTLIST ? Rx6hProf::GsPrimPoint : prim <= GS_LINESTRIP ? Rx6hProf::GsPrimLine : prim == GS_SPRITE ? Rx6hProf::GsPrimSprite : Rx6hProf::GsPrimTri);
+			const u32 r = static_cast<u32>(m_state_flush_reason);
+			for (int b = 0; b < 16; b++)
+				if (r & (1u << b))
+					Rx6hProf::Count(static_cast<Rx6hProf::Counter>(Rx6hProf::GsFlushFirst + b));
+			if (m_state_flush_reason == GSFlushReason::CONTEXTCHANGE)
+			{
+				if (!m_dirty_gs_regs)
+					Rx6hProf::Count(Rx6hProf::GsDirtyNone);
+				for (int b = 0; b < 20; b++)
+					if (m_dirty_gs_regs & (1u << b))
+						Rx6hProf::Count(static_cast<Rx6hProf::Counter>(Rx6hProf::GsDirtyFirst + b));
+			}
+		}
 
 		// Used to prompt the current draw that it's modifying its own CLUT.
 		CheckCLUTValidity(m_prev_env.PRIM.PRIM);

@@ -9,6 +9,10 @@
 // para os dados ficarem no cartao mesmo se o emulador for morto (kill -9 do gptokeyb).
 
 #include "Placement/Rx6hProf.h"
+#include "Counters.h"
+#include "GS/GSPerfMon.h"
+#include "GS/GSUtil.h"
+#include "IopThread/IopThreadVm.h"
 
 std::atomic<bool> Rx6hProf::g_counting{false};
 std::atomic<unsigned long long> Rx6hProf::g_counters[Rx6hProf::CounterCount] = {};
@@ -23,6 +27,7 @@ std::atomic<unsigned long long> Rx6hProf::g_spu_reads[Rx6hProf::kSpuRegHist] = {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <ctime>
 #include <pthread.h>
 #include <thread>
@@ -142,25 +147,118 @@ namespace
 		"spu_time_async", "spu_time_read", "spu_time_write", "spu_time_dma", "spu_ticks", "spu_irq",
 		"spu_sleep_irq", "spu_sleep_mod", "spu_sleep_vol", "spu_sleep_risky", "spu_sleep_now", "spu_sleep_ok",
 		"spu_blocks", "spu_block_ticks", "spu_deferred", "spu_reads_nomix", "spu_walk_ticks", "spu_walk_stops",
-		"spu_hz_playmode", "spu_hz_adma", "spu_hz_idt", "spu_hz_irq_input", "spu_hz_irq_bases", "spu_hz_irq_reverb",
+		"spu_hz_playmode", "spu_hz_key", "spu_hz_adma", "spu_hz_idt", "spu_hz_irq_input", "spu_hz_irq_bases", "spu_hz_irq_reverb",
 		"spu_hz_irq_voices", "spu_hz_cap", "spu_hz_0", "spu_hz_1_15", "spu_hz_16_127", "spu_hz_128_up", "spu_flush_due",
-		"spu_flush_dma"};
+		"spu_flush_dma",
+		"gs_draws",
+		"gs_draw_indices",
+		"gs_flush_unknown",
+		"gs_flush_reset",
+		"gs_flush_contextchange",
+		"gs_flush_clutchange",
+		"gs_flush_gstransfer",
+		"gs_flush_uploaddirtytex",
+		"gs_flush_uploaddirtyframe",
+		"gs_flush_uploaddirtyzbuf",
+		"gs_flush_localtolocalmove",
+		"gs_flush_downloadfifo",
+		"gs_flush_savestate",
+		"gs_flush_loadstate",
+		"gs_flush_autoflush",
+		"gs_flush_vsync",
+		"gs_flush_gsreopen",
+		"gs_flush_vertexcount",
+		"gs_dirty_alpha",
+		"gs_dirty_clamp",
+		"gs_dirty_colclamp",
+		"gs_dirty_dimx",
+		"gs_dirty_dthe",
+		"gs_dirty_fba",
+		"gs_dirty_fogcol",
+		"gs_dirty_frame",
+		"gs_dirty_miptbp1",
+		"gs_dirty_miptbp2",
+		"gs_dirty_pabe",
+		"gs_dirty_prim",
+		"gs_dirty_scanmsk",
+		"gs_dirty_scissor",
+		"gs_dirty_test",
+		"gs_dirty_tex0",
+		"gs_dirty_tex1",
+		"gs_dirty_texa",
+		"gs_dirty_xyoffset",
+		"gs_dirty_zbuf",
+		"gs_dirty_none",
+		"gs_lot_1_6",
+		"gs_lot_7_60",
+		"gs_lot_61_600",
+		"gs_lot_601_up",
+		"gs_prim_point",
+		"gs_prim_line",
+		"gs_prim_tri",
+		"gs_prim_sprite"};
+
+	// Colunas que vem de fora do medidor, lidas na hora da escrita (cada uma tem um so escritor; o valor e aproximado,
+	// mas so cresce): o medidor do GS (pedidos a Mali), o numero do quadro, a espera do EE pela IOP e as regras do limite.
+	constexpr const char* kIopNames[] = {"iop_lag_spins", "iop_lag_stall_ns", "iop_lag_spins_parked", "iop_lag_parked_stall_ns",
+		"iop_lag_spins_idle", "iop_lag_idle_stall_ns", "iop_emu_holds", "iop_emu_hold_stall_ns", "iop_near_wait_ns",
+		"iop_ee_event_tests", "iop_parks", "iop_idle_ns"};
+	constexpr const char* kRuleNames[IopThread::LagRule::kCount] = {"window", "idle_out", "idle_any", "stream", "boot", "mailbox", "poll"};
+
+	void WriteExtraHeader(FILE* f)
+	{
+		std::fprintf(f, ",frame");
+		for (int i = 0; i < GSPerfMon::CounterLast; i++)
+		{
+			std::fprintf(f, ",pm_");
+			for (const char* c = GSUtil::GetPerfMonCounterName(static_cast<GSPerfMon::counter_t>(i), true); c && *c; c++)
+				std::fputc((*c == ' ' || *c == ',') ? '_' : *c, f);
+			std::fprintf(f, "_%d", i);
+		}
+		for (const char* n : kIopNames)
+			std::fprintf(f, ",%s", n);
+		std::fprintf(f, ",rules_mask,rules_tight,rules_tests,rules_cycles");
+		for (const char* n : kRuleNames)
+			std::fprintf(f, ",rule_%s_tests,rule_%s_cycles,rule_%s_on", n, n, n);
+	}
+
+	void WriteExtraValues(FILE* f)
+	{
+		std::fprintf(f, ",%u", static_cast<unsigned>(g_FrameCount));
+		for (int i = 0; i < GSPerfMon::CounterLast; i++)
+			std::fprintf(f, ",%llu", static_cast<unsigned long long>(g_perfmon.GetCounter(static_cast<GSPerfMon::counter_t>(i))));
+		const IopThread::Stats s = IopThread::GetStats();
+		const u64 iop[] = {s.lag_spins, s.lag_stall_ns, s.lag_spins_parked, s.lag_parked_stall_ns, s.lag_spins_idle,
+			s.lag_idle_stall_ns, s.emu_hold_requests, s.emu_hold_stall_ns, s.near_wait_ns, s.ee_event_tests, s.parks, s.idle_ns};
+		static_assert(std::size(iop) == std::size(kIopNames));
+		for (const u64 v : iop)
+			std::fprintf(f, ",%llu", static_cast<unsigned long long>(v));
+		const IopThread::LagRulesStats r = IopThread::GetLagRulesStats();
+		const IopThread::LagRulesConfig c = IopThread::GetLagRulesConfig();
+		std::fprintf(f, ",%u,%d,%llu,%llu", c.mask, static_cast<int>(c.tight), static_cast<unsigned long long>(r.total_event_tests),
+			static_cast<unsigned long long>(r.total_cycles));
+		for (u32 i = 0; i < IopThread::LagRule::kCount; i++)
+			std::fprintf(f, ",%llu,%llu,%llu", static_cast<unsigned long long>(r.event_tests[i]),
+				static_cast<unsigned long long>(r.cycles[i]), static_cast<unsigned long long>(r.activations[i]));
+	}
 
 	// Uma linha por escrita (a cada 5 s): tempo e os contadores acumulados.
 	void WriteCounters()
 	{
 		char path[64];
 		std::snprintf(path, sizeof(path), "%s/contadores.csv", kDir);
-		struct stat st;
-		const bool fresh = stat(path, &st) != 0;
+		// O cabecalho sai na primeira escrita de cada execucao (o arquivo pode vir de uma versao com outras colunas; quem
+		// le usa o ultimo cabecalho).
+		static bool s_header_done = false;
 		FILE* f = std::fopen(path, "a");
 		if (!f)
 			return;
-		if (fresh)
+		if (!std::exchange(s_header_done, true))
 		{
 			std::fprintf(f, "t_ms");
 			for (const char* n : kCounterNames)
 				std::fprintf(f, ",%s", n);
+			WriteExtraHeader(f);
 			std::fprintf(f, "\n");
 		}
 		struct timespec ts;
@@ -168,6 +266,7 @@ namespace
 		std::fprintf(f, "%lld", static_cast<long long>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000);
 		for (int i = 0; i < Rx6hProf::CounterCount; i++)
 			std::fprintf(f, ",%llu", Rx6hProf::g_counters[i].load(std::memory_order_relaxed));
+		WriteExtraValues(f);
 		std::fprintf(f, "\n");
 		std::fclose(f);
 	}

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/out"
 N=${1:-60}; EV=${2:-20000}
 ok=0; bad=0
 run() { ./t $1 $2 $3 $EV $4 2>/dev/null; }
-for p in 0 1 2 3 4 5; do
+for p in ${PERFIS:-0 1 2 3 4 5 6 7}; do
  for s in $(seq 1 $N); do
   sd=$((s*7919+p))
   ref=$(run $sd 0 0 $p | head -1 | cut -d'|' -f2)

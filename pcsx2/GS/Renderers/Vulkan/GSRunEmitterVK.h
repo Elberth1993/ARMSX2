@@ -209,6 +209,7 @@ private:
 
 	std::vector<VkDescriptorImageInfo> m_image_infos;
 	u32 m_max_textures = 0;
+	bool m_single = false; ///< RX6H: sem descriptor indexing, uma textura por grupo (tfx_runs.glsl RUN_SINGLE_TEXTURE)
 
 	std::string m_source;
 	Rings m_rings[2];

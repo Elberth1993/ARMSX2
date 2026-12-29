@@ -48,6 +48,7 @@ namespace Rx6hProf
 		SpuWalkStops, // vezes que a voz parada teve de voltar ao tick a tick no meio do bloco
 		// Horizonte do som em blocos: quem deu o menor valor a cada calculo, e quanto deu.
 		SpuHzPlayMode, // PlayMode com bit 2, 4 ou 8, ou arcade
+		SpuHzKey, // KeyOn/KeyOff escrito e ainda nao aplicado
 		SpuHzAdma, // troca de metade do anel de auto-DMA
 		SpuHzIdt, // fim da transferencia simulada
 		SpuHzIrqInput, // IRQA na entrada
@@ -61,6 +62,54 @@ namespace Rx6hProf
 		SpuHz128up,
 		SpuFlushDue, // SPU2async/leitura que passou do horizonte
 		SpuFlushDma, // fim de DMA devido
+		// GS em blocos: lotes de desenho, o tamanho deles e por que cada um fechou.
+		GsDraws, // lotes fechados com desenho
+		GsDrawIndices, // indices (vertices) somados dos lotes
+		GsFlushFirst, // + motivo (bit do GSFlushReason): 16 contadores
+		GsFlush_reset,
+		GsFlush_contextchange,
+		GsFlush_clutchange,
+		GsFlush_gstransfer,
+		GsFlush_uploaddirtytex,
+		GsFlush_uploaddirtyframe,
+		GsFlush_uploaddirtyzbuf,
+		GsFlush_localtolocalmove,
+		GsFlush_downloadfifo,
+		GsFlush_savestate,
+		GsFlush_loadstate,
+		GsFlush_autoflush,
+		GsFlush_vsync,
+		GsFlush_gsreopen,
+		GsFlush_vertexcount,
+		GsDirtyFirst, // + registro que mudou (REG_DIRTY) nos lotes fechados por troca de contexto: 20 contadores
+		GsDirty_clamp,
+		GsDirty_colclamp,
+		GsDirty_dimx,
+		GsDirty_dthe,
+		GsDirty_fba,
+		GsDirty_fogcol,
+		GsDirty_frame,
+		GsDirty_miptbp1,
+		GsDirty_miptbp2,
+		GsDirty_pabe,
+		GsDirty_prim,
+		GsDirty_scanmsk,
+		GsDirty_scissor,
+		GsDirty_test,
+		GsDirty_tex0,
+		GsDirty_tex1,
+		GsDirty_texa,
+		GsDirty_xyoffset,
+		GsDirty_zbuf,
+		GsDirtyNone, // troca de contexto sem registro marcado
+		GsLot1_6, // lotes com 1..6 indices (1 ou 2 triangulos/sprites)
+		GsLot7_60,
+		GsLot61_600,
+		GsLot601_up,
+		GsPrimPoint, // tipo do lote (PRIM do desenho)
+		GsPrimLine,
+		GsPrimTri,
+		GsPrimSprite,
 		CounterCount
 	};
 

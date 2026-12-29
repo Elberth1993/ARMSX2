@@ -88,7 +88,17 @@ void main()
 
 #if defined(FRAGMENT_SHADER)
 
+#ifndef RUN_SINGLE_TEXTURE
+#define RUN_SINGLE_TEXTURE 0
+#endif
+#if RUN_SINGLE_TEXTURE
+// RX6H: sem descriptor indexing (Mali-G31), o grupo tem uma textura so; todas as linhas a amostram.
+layout(set = 1, binding = 0) uniform sampler2D RunTextures[1];
+#define RUN_TI(ti) 0
+#else
 layout(set = 1, binding = 0) uniform sampler2D RunTextures[];
+#define RUN_TI(ti) nonuniformEXT(ti)
+#endif
 
 layout(location = 0) in VSOutput
 {
@@ -194,7 +204,7 @@ ivec2 run_wrap(ivec2 i, ivec2 size, bvec2 repeat)
 // The row's sampler on level 0 of texture ti, by hand. bits: the row's slot word.
 vec4 run_filter(uint ti, uint bits, vec2 uv)
 {
-	const ivec2 size = textureSize(RunTextures[nonuniformEXT(ti)], 0);
+	const ivec2 size = textureSize(RunTextures[RUN_TI(ti)], 0);
 	const bvec2 repeat = bvec2((bits & RUN_FETCH_REPEAT_U) != 0u, (bits & RUN_FETCH_REPEAT_V) != 0u);
 	const vec2 u = vec2(repeat.x ? uv.x - floor(uv.x) : uv.x, repeat.y ? uv.y - floor(uv.y) : uv.y);
 	precise const vec2 t = u * vec2(size);
@@ -202,7 +212,7 @@ vec4 run_filter(uint ti, uint bits, vec2 uv)
 	{
 		// Nearest: the texel under the position.
 		const ivec2 q = ivec2(floor(t * 256.0f));
-		return texelFetch(RunTextures[nonuniformEXT(ti)], run_wrap(q >> 8, size, repeat), 0);
+		return texelFetch(RunTextures[RUN_TI(ti)], run_wrap(q >> 8, size, repeat), 0);
 	}
 	// Bilinear: the four texels around the position half a texel back, weighted by its fraction.
 	precise const vec2 p = t - 0.5f;
@@ -212,10 +222,10 @@ vec4 run_filter(uint ti, uint bits, vec2 uv)
 	const ivec2 v = 256 - w;
 	const ivec2 i0 = run_wrap(b, size, repeat);
 	const ivec2 i1 = run_wrap(b + 1, size, repeat);
-	const ivec4 t00 = ivec4(round(texelFetch(RunTextures[nonuniformEXT(ti)], i0, 0) * 255.0f));
-	const ivec4 t10 = ivec4(round(texelFetch(RunTextures[nonuniformEXT(ti)], ivec2(i1.x, i0.y), 0) * 255.0f));
-	const ivec4 t01 = ivec4(round(texelFetch(RunTextures[nonuniformEXT(ti)], ivec2(i0.x, i1.y), 0) * 255.0f));
-	const ivec4 t11 = ivec4(round(texelFetch(RunTextures[nonuniformEXT(ti)], i1, 0) * 255.0f));
+	const ivec4 t00 = ivec4(round(texelFetch(RunTextures[RUN_TI(ti)], i0, 0) * 255.0f));
+	const ivec4 t10 = ivec4(round(texelFetch(RunTextures[RUN_TI(ti)], ivec2(i1.x, i0.y), 0) * 255.0f));
+	const ivec4 t01 = ivec4(round(texelFetch(RunTextures[RUN_TI(ti)], ivec2(i0.x, i1.y), 0) * 255.0f));
+	const ivec4 t11 = ivec4(round(texelFetch(RunTextures[RUN_TI(ti)], i1, 0) * 255.0f));
 	const ivec4 sum = (t00 * v.x + t10 * w.x) * v.y + (t01 * v.x + t11 * w.x) * w.y;
 	return vec4((uvec4(sum) * 257u) >> 16) / 65535.0f;
 }
@@ -247,11 +257,11 @@ void main()
 		else
 #endif
 		if (lod_mode == 2u)
-			c = texture(RunTextures[nonuniformEXT(ti)], uv);
+			c = texture(RunTextures[RUN_TI(ti)], uv);
 		else if (lod_mode == 1u)
-			c = textureLod(RunTextures[nonuniformEXT(ti)], uv, min(s1.x - log2(abs(vsIn.t.w)) * s1.y, s1.w) - s1.z);
+			c = textureLod(RunTextures[RUN_TI(ti)], uv, min(s1.x - log2(abs(vsIn.t.w)) * s1.y, s1.w) - s1.z);
 		else
-			c = textureLod(RunTextures[nonuniformEXT(ti)], uv, 0);
+			c = textureLod(RunTextures[RUN_TI(ti)], uv, 0);
 		if (S_RTASRC != 0u)
 			c.a = c.a * (128.5f / 255.0f); // PS_RTA_SRC_CORRECTION
 		T = trunc(c * 255.0f + 0.05f);

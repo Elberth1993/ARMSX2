@@ -7005,10 +7005,10 @@ static void AddShaderStageMacro(std::stringstream& ss, bool vs, bool gs, bool fs
 		ss << "#define FRAGMENT_SHADER 1\n";
 }
 
-std::string GSDeviceVK::RunsShaderSource(bool vertex, const std::string& defines, const std::string& source) const
+std::string GSDeviceVK::RunsShaderSource(bool vertex, const std::string& defines, const std::string& source, bool nonuniform) const
 {
 	std::stringstream ss;
-	AddShaderHeader(ss, true);
+	AddShaderHeader(ss, nonuniform);
 	AddShaderStageMacro(ss, vertex, false, !vertex);
 	ss << defines;
 	ss << source;
