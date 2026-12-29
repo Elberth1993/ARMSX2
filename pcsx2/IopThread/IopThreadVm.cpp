@@ -244,6 +244,11 @@ namespace IopThread
 			params.mode = s_mode;
 			params.lag = ClampLag(EmuConfig.Speedhacks.iopThreadLag);
 			params.rules = DefaultRules();
+			// RX6H: o limite apertado das regras (padrao kDefaultLag = 24.576 ciclos da EE, 83 us), em [EmuCore/Speedhacks]
+			// Rx6hIopTightLag. Com o anel de som (auto-DMA) correndo, o X8 fica o tempo todo no limite apertado e a EE espera
+			// a IOP 20% do tempo; o anel tem meia volta de 256 amostras (5,3 ms), entao um limite de alguns decimos de ms
+			// ainda chega bem antes de o SPU2 repetir o anel.
+			params.rules.tight = ClampLag(Host::GetBaseIntSettingValue("EmuCore/Speedhacks", "Rx6hIopTightLag", params.rules.tight));
 			params.start_frame = g_FrameCount;
 			if (params.rules.mask & LagRule::Bit(LagRule::Stream))
 				params.sample_streams = SampleDeviceStreams;

@@ -33,6 +33,13 @@ namespace Rx6hProf
 		SpuTimeDma,
 		SpuTicks,
 		SpuIrq,
+		// Por que uma voz parada nao pode dormir (contado quando a voz e processada e ficaria parada).
+		SpuSleepIrq, // o endereco de IRQ de um core e o bloco que a voz le a cada tick
+		SpuSleepMod, // voz modulada
+		SpuSleepVol, // volume deslizando
+		SpuSleepRisky, // bloco numa area que o mixer escreve (0x400-0x1FFF, reverb)
+		SpuSleepNow, // a voz le palavra nova ja no proximo tick
+		SpuSleepOk, // dormiu
 		CounterCount
 	};
 
@@ -46,12 +53,20 @@ namespace Rx6hProf
 	inline void CountSpuRead(unsigned int mem)
 	{
 		if (g_counting.load(std::memory_order_relaxed))
-			g_spu_reads[(mem & 0xFFFu) >> 1].fetch_add(1, std::memory_order_relaxed);
+		{
+			// Um so escritor (a thread que roda a IOP): carregar e gravar sai bem mais barato que um somar atomico.
+			auto& a = g_spu_reads[(mem & 0xFFFu) >> 1];
+			a.store(a.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+		}
 	}
 
 	inline void Count(Counter c, unsigned long long n = 1)
 	{
 		if (g_counting.load(std::memory_order_relaxed))
-			g_counters[c].fetch_add(n, std::memory_order_relaxed);
+		{
+			// Cada contador tem um so escritor (os do GS na thread do GS, os do SPU2 na thread que roda a IOP): carregar e
+			// gravar sai bem mais barato que um somar atomico (que custou 2,3% da EE).
+			g_counters[c].store(g_counters[c].load(std::memory_order_relaxed) + n, std::memory_order_relaxed);
+		}
 	}
 } // namespace Rx6hProf

@@ -506,33 +506,60 @@ namespace
 		return false;
 	}
 
-	// Estado depois do tick t-1 vira a base; calcula o proximo tick de leitura.
-	__forceinline void LazyRebase(const V_Voice& vc, LazyVoice& L, u32 t)
+	// Depois de processar o tick t-1: se a voz pode dormir, guarda a base (inicio do tick t) e o proximo tick em que ela
+	// le uma palavra nova, e devolve true. Tudo o que decide isso so muda por escrita de registro ou DMA (que acordam
+	// todas as vozes) ou no proprio tick de leitura (em que a voz e processada inteira), entao vale ate o despertar.
+	//  - ADSR parado: a voz nao toca e o envelope nao anda.
+	//  - Sem modulacao e sem volume deslizando: nada mais anda a cada tick.
+	//  - IRQ: a cada tick a voz confere so o cabecalho do bloco atual (NextA & ~7); as outras leituras sao no tick de
+	//    leitura. Basta esse endereco nao ser o de IRQ de nenhum core.
+	//  - O bloco atual fora das areas que o mixer escreve a cada tick (o cabecalho e relido a cada tick).
+	__forceinline bool LazySleep(const V_Voice& vc, LazyVoice& L, u32 t, const IrqWatch& irq)
 	{
-		L.valid = true;
-		L.never = false;
-		L.t0 = t;
-		L.sp0 = static_cast<u64>(static_cast<u32>(vc.SP));
-		L.rd0 = vc.DecPosRead;
-		if (LazyRisky(vc.NextA & 0xFFFF8))
+		L.valid = false;
+		if (vc.ADSR.Phase > V_ADSR::PHASE_STOPPED)
+			return false;
+		const u32 head = vc.NextA & 0xFFFF8;
+		if (vc.Modulated)
 		{
-			L.next = t;
-			return;
+			Rx6hProf::Count(Rx6hProf::SpuSleepMod);
+			return false;
+		}
+		if (vc.Volume.Left.Enable || vc.Volume.Right.Enable)
+		{
+			Rx6hProf::Count(Rx6hProf::SpuSleepVol);
+			return false;
+		}
+		if (head == irq.a[0] || head == irq.a[1])
+		{
+			Rx6hProf::Count(Rx6hProf::SpuSleepIrq);
+			return false;
+		}
+		if (vc.SP < 0 || LazyRisky(head))
+		{
+			Rx6hProf::Count(Rx6hProf::SpuSleepRisky);
+			return false;
 		}
 		const s32 need = static_cast<s32>(vc.DecPosWrite - vc.DecPosRead) - 12;
 		const u32 p = LazyPitch(vc);
 		if (need <= 0)
-			L.next = t;
-		else if (p == 0)
-			L.never = true;
-		else
-			L.next = t + static_cast<u32>((static_cast<u64>(need) * 4096 - L.sp0 + p - 1) / p);
-	}
-
-	__forceinline bool LazyEligible(const V_Voice& vc, const IrqWatch& irq)
-	{
-		return irq.a[0] == 0xFFFFFFFFu && irq.a[1] == 0xFFFFFFFFu && vc.ADSR.Phase <= V_ADSR::PHASE_STOPPED &&
-			   !vc.Modulated && !vc.Volume.Left.Enable && !vc.Volume.Right.Enable && vc.SP >= 0;
+		{
+			Rx6hProf::Count(Rx6hProf::SpuSleepNow);
+			return false;
+		}
+		L.never = (p == 0);
+		L.t0 = t;
+		L.sp0 = static_cast<u64>(static_cast<u32>(vc.SP));
+		L.rd0 = vc.DecPosRead;
+		L.next = L.never ? t : t + static_cast<u32>((static_cast<u64>(need) * 4096 - L.sp0 + p - 1) / p);
+		if (!L.never && L.next == t)
+		{
+			Rx6hProf::Count(Rx6hProf::SpuSleepNow);
+			return false;
+		}
+		L.valid = true;
+		Rx6hProf::Count(Rx6hProf::SpuSleepOk);
+		return true;
 	}
 } // namespace
 
@@ -562,36 +589,25 @@ void Rx6hSpuLazyResetImpl()
 			L.valid = false;
 }
 
-// Devolve true se a voz foi tratada aqui (parada e pulada, ou processada e rebaseada).
+// Devolve true se a voz foi tratada aqui (dormindo e pulada, ou processada).
 static __forceinline bool LazyMixVoice(uint coreidx, uint voiceidx, const IrqWatch& irq, StereoOut32& voiceOut, bool& playing)
 {
-	if (s_lazy_mode < 0)
+	if (s_lazy_mode <= 0) [[unlikely]]
 	{
-		s_lazy_mode = Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoices", true) ?
-						  (Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoicesCheck", false) ? 2 : 1) : 0;
+		if (s_lazy_mode < 0)
+			s_lazy_mode = Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoices", true) ?
+							  (Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoicesCheck", false) ? 2 : 1) : 0;
+		if (s_lazy_mode == 0)
+			return false;
 	}
-	if (s_lazy_mode == 0)
-		return false;
 
 	V_Core& thiscore(Cores[coreidx]);
 	V_Voice& vc(thiscore.Voices[voiceidx]);
 	LazyVoice& L = s_lazy[coreidx][voiceidx];
 	const u32 t = Cycles;
-
-	if (!LazyEligible(vc, irq))
-	{
-		if (L.valid)
-		{
-			if (s_lazy_mode == 1)
-				LazyAt(vc, L, t, vc.SP, vc.DecPosRead);
-			L.valid = false;
-		}
-		return false;
-	}
-
 	const bool quiet = L.valid && (L.never || static_cast<s32>(t - L.next) < 0);
 
-	if (s_lazy_mode == 2)
+	if (s_lazy_mode == 2) [[unlikely]]
 	{
 		// Conferencia: o codigo de sempre manda; o modelo tem de bater com ele.
 		const u32 nexta = vc.NextA, lsa = vc.LoopStartA, wr = vc.DecPosWrite, endx = thiscore.Regs.ENDX;
@@ -615,13 +631,14 @@ static __forceinline bool LazyMixVoice(uint coreidx, uint voiceidx, const IrqWat
 			Rx6hProf::Count(Rx6hProf::SpuLazyBad);
 			LazyNote(vc.LoopFlags != flags ? "flags" : (vc.NextA != nexta ? "nexta" : "outro"), coreidx, voiceidx, vc, L, t, nexta);
 		}
-		LazyRebase(vc, L, t + 1);
+		if (!quiet)
+			LazySleep(vc, L, t + 1, irq);
 		return true;
 	}
 
 	if (quiet)
 	{
-		// Nada que o jogo ve muda neste tick; so a copia da voz 1 e 3 na memoria, que e 0 numa voz parada.
+		// Dormindo: nada que o jogo ve muda neste tick; so a copia da voz 1 e 3 na memoria, que e 0 numa voz parada.
 		Rx6hProf::Count(Rx6hProf::SpuLazySkipped);
 		if (voiceidx == 1)
 			spu2M_WriteFast(((0 == coreidx) ? 0x400 : 0xc00) + OutPos, 0, irq);
@@ -631,10 +648,15 @@ static __forceinline bool LazyMixVoice(uint coreidx, uint voiceidx, const IrqWat
 		return true;
 	}
 
+	// Tick de leitura (ou voz acordada): poe SP e DecPosRead em dia, processa como sempre e ve se volta a dormir.
 	if (L.valid)
+	{
 		LazyAt(vc, L, t, vc.SP, vc.DecPosRead);
+		L.valid = false;
+	}
 	playing = MixVoice(coreidx, voiceidx, irq, voiceOut);
-	LazyRebase(vc, L, t + 1);
+	if (!playing)
+		LazySleep(vc, L, t + 1, irq);
 	return true;
 }
 
