@@ -172,6 +172,8 @@ namespace IopThread
 		for (detail::Counter& c : m_rx6h_lag_spin_us)
 			c.Reset();
 		m_rx6h_hold_entries.Reset();
+		m_rx6h_ev_behind_cycles.Reset();
+		m_rx6h_ev_behind_samples.Reset();
 		m_rx6h_hold_behind_cycles.Reset();
 		m_rx6h_hold_catchup_ns.Reset();
 
@@ -1196,6 +1198,8 @@ namespace IopThread
 		for (int i = 0; i < 4; i++)
 			s.rx6h_lag_spin_us[i] = m_rx6h_lag_spin_us[i].Get();
 		s.rx6h_hold_entries = m_rx6h_hold_entries.Get();
+		s.rx6h_ev_behind_cycles = m_rx6h_ev_behind_cycles.Get();
+		s.rx6h_ev_behind_samples = m_rx6h_ev_behind_samples.Get();
 		s.rx6h_hold_behind_cycles = m_rx6h_hold_behind_cycles.Get();
 		s.rx6h_hold_catchup_ns = m_rx6h_hold_catchup_ns.Get();
 		s.items_applied = m_items_applied.Get();

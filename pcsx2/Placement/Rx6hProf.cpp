@@ -213,7 +213,8 @@ namespace
 		"iop_lag_spins_idle", "iop_lag_idle_stall_ns", "iop_emu_holds", "iop_emu_hold_stall_ns", "iop_near_wait_ns",
 		"iop_ee_event_tests", "iop_parks", "iop_idle_ns", "iop_slices", "iop_items_applied", "iop_idle_waits", "iop_sif_ee_pumps",
 		"iop_sif_deferred", "iop_hold_requests", "iop_spin_lt20us", "iop_spin_20_100us", "iop_spin_100_500us", "iop_spin_ge500us",
-		"iop_hold_entries", "iop_hold_behind_cycles", "iop_hold_catchup_ns"};
+		"iop_hold_entries", "iop_hold_behind_cycles", "iop_hold_catchup_ns",
+		"iop_ee_ff_wait_loop", "iop_ee_ff_timeout_loop", "iop_ee_ff_interpreter", "iop_ev_behind_cycles", "iop_ev_behind_samples"};
 	constexpr const char* kRuleNames[IopThread::LagRule::kCount] = {"window", "idle_out", "idle_any", "stream", "boot", "mailbox", "poll"};
 
 	void WriteExtraHeader(FILE* f)
@@ -243,7 +244,8 @@ namespace
 			s.lag_idle_stall_ns, s.emu_hold_requests, s.emu_hold_stall_ns, s.near_wait_ns, s.ee_event_tests, s.parks, s.idle_ns,
 			s.slices, s.items_applied, s.idle_waits, s.sif_ee_pumps, s.sif_deferred, s.hold_requests, s.rx6h_lag_spin_us[0],
 			s.rx6h_lag_spin_us[1], s.rx6h_lag_spin_us[2], s.rx6h_lag_spin_us[3],
-			s.rx6h_hold_entries, s.rx6h_hold_behind_cycles, s.rx6h_hold_catchup_ns};
+			s.rx6h_hold_entries, s.rx6h_hold_behind_cycles, s.rx6h_hold_catchup_ns,
+			s.ee_ff_wait_loop, s.ee_ff_timeout_loop, s.ee_ff_interpreter, s.rx6h_ev_behind_cycles, s.rx6h_ev_behind_samples};
 		static_assert(std::size(iop) == std::size(kIopNames));
 		for (const u64 v : iop)
 			std::fprintf(f, ",%llu", static_cast<unsigned long long>(v));

@@ -405,6 +405,7 @@ namespace IopThread
 		u64 rx6h_lag_spin_us[4];
 		// RX6H: holds the IOP thread answered, the EE cycles it was behind when each came (sum), and the time it took to catch up (sum)
 		u64 rx6h_hold_entries, rx6h_hold_behind_cycles, rx6h_hold_catchup_ns;
+		u64 rx6h_ev_behind_cycles, rx6h_ev_behind_samples; // RX6H: one event test in 64: how far the IOP's published position was behind the EE (sum), and how many
 	};
 
 	namespace detail
@@ -485,6 +486,14 @@ namespace IopThread
 		__fi void NoteEventTest(u64 cycle, u8 ff_kind, u32 frame)
 		{
 			m_ee_event_tests.Add();
+			// RX6H: one event test in 64, how far the IOP's published position is behind the EE (summed; a position ahead,
+			// after a savestate load or a reset, counts 0). Only one in 64 pulls the IOP's line to the EE.
+			if ((m_ee_event_tests.Get() & 63) == 0) [[unlikely]]
+			{
+				const u64 pos = m_iop.pos_pub.load(std::memory_order_relaxed);
+				m_rx6h_ev_behind_cycles.Add(cycle > pos ? cycle - pos : 0);
+				m_rx6h_ev_behind_samples.Add();
+			}
 			if (ff_kind != 0) [[unlikely]]
 			{
 				if (ff_kind & FastForward::WaitLoop)
@@ -883,6 +892,7 @@ namespace IopThread
 		detail::Counter m_sif_deferred, m_near_waits, m_near_wait_iterations, m_near_wait_ns;
 		detail::Counter m_ee_event_tests, m_ee_ff_wait_loop, m_ee_ff_timeout_loop, m_ee_ff_interpreter;
 		detail::Counter m_rx6h_lag_spin_us[4]; // RX6H: EE, LagSpin by wall time (Stats::rx6h_lag_spin_us)
+		detail::Counter m_rx6h_ev_behind_cycles, m_rx6h_ev_behind_samples; // RX6H: EE, NoteEventTest
 
 		// IOP-thread private, with the IOP's counters, on lines of their own. The EE writes m_iop_pos only
 		// under a hold or while stopped.
