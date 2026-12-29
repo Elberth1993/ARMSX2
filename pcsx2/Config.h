@@ -1497,7 +1497,10 @@ struct Pcsx2Config
 			// with its cycle, and the IOP runs it when its own clock reaches the stamp (IopThread::DeferSifPump). INI
 			// only, no UI, experimental. After DynamicEECycleRate so that no existing bit moves.
 			iopThreadDeferSif : 1,
-			DynamicPacing : 1;
+			DynamicPacing : 1,
+			// RX6H: IOP thread allowed on a 4-core part (RK3326), bypassing the core-count rule of ResolveMode. INI only.
+			// Last so that no existing bit moves.
+			rx6hForceIopThread : 1;
 		BITFIELD_END
 
 		// The player's choices for the VU1 and IOP threads ("VU1ThreadChoice", "IOPThreadChoice"). Not compared: what

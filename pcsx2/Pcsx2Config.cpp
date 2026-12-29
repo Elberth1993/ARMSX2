@@ -447,6 +447,7 @@ void Pcsx2Config::SpeedhackOptions::LoadSave(SettingsWrapper& wrap)
 	SettingsWrapIntEnumEx(IOPThreadChoice, "IOPThreadChoice");
 	SettingsWrapBitBool(iopThreadLockstep);
 	SettingsWrapBitBool(iopThreadDeferSif);
+	SettingsWrapBitBool(rx6hForceIopThread);
 	SettingsWrapEntry(iopThreadLag);
 	SettingsWrapBitBool(DynamicEECycleRate);
 	SettingsWrapEntry(DynamicEECycleRateTrace);

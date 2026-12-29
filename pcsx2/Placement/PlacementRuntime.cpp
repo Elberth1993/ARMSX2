@@ -520,6 +520,7 @@ namespace Placement
 		Pcsx2Config probe;
 		probe.Speedhacks.iopThread = true;
 		probe.Speedhacks.iopThreadLockstep = config.Speedhacks.iopThreadLockstep;
+		probe.Speedhacks.rx6hForceIopThread = config.Speedhacks.rx6hForceIopThread;
 		probe.Speedhacks.vuThread = d.vu1.start;
 		ThreadChoiceInputs iop;
 		player(iop, config.Speedhacks.IOPThreadChoice, "EmuCore/Speedhacks", "IOPThreadChoice");
