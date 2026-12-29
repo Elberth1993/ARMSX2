@@ -1874,7 +1874,10 @@ void armAssertRawGPRPtrCoherent(const void* field)
 //    least one cycle, so the most it can add is the event horizon in cycles
 //    (eeWaitCycles, 3,072) times 16 bytes: 48 KB. The pairs therefore never
 //    take more than 64 KB of the thread's stack, and C code called under the
-//    blocks runs at most that much deeper.
+//    blocks runs at most that much deeper. RX6H: in Threaded with
+//    Rx6hEeWaitCycles 12,288 the horizon is four times that: 192 KB, 208 KB
+//    with the bound; the SDL EE thread is a std::thread with glibc's default
+//    stack (RLIMIT_STACK; the build targets glibc 2.35).
 //  - A branch-and-link whose target is its own return address (`bgezal $zero`
 //    to the next instruction but one, to read the pc) never returns through
 //    JR $ra, so it pushes no pair.

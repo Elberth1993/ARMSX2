@@ -573,7 +573,14 @@ __fi void _cpuEventTest_Shared()
 	g_twinEeEventTests++;
 #endif
 	eeEventTestIsActive = true;
-	cpuRegs.nextEventCycle = cpuRegs.cycle + eeWaitCycles;
+	// RX6H: Threaded can look further ahead (IopThread::g_rx6h_ee_wait_cycles); the other modes keep eeWaitCycles. With the
+	// COP0 timer interrupt on (Status.IM7) it keeps eeWaitCycles too: the timer is only looked at here (_cpuTestTIMR), in a
+	// window of 1000 cycles after Compare, and a longer horizon would step over it more often.
+	if constexpr (M == IopThreadMode::Threaded)
+		cpuRegs.nextEventCycle = cpuRegs.cycle + ((cpuRegs.CP0.n.Status.val & 0x8000) ? eeWaitCycles :
+		                                                    static_cast<u32>(IopThread::g_rx6h_ee_wait_cycles));
+	else
+		cpuRegs.nextEventCycle = cpuRegs.cycle + eeWaitCycles;
 	cpuRegs.lastEventCycle = cpuRegs.cycle;
 
 	// Android's in-game Exit/Reset can flip the VM to Stopping from another thread while the EE

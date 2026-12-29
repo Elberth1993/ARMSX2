@@ -210,6 +210,10 @@ namespace IopThread
 	/// started in belongs to the instance of the mode before: in Off that calls IOP code directly (the blanking, the memory card
 	/// tick), which must not run beside the new thread. EE thread only.
 	extern bool g_start_hold_pending;
+	/// RX6H: Threaded: the most EE cycles between two event tests ([EmuCore/Speedhacks] Rx6hEeWaitCycles: 3072, the default,
+	/// 6144 or 12288). The IOP paces itself from the watermark, so in Threaded the event-test horizon only sets how often the EE
+	/// publishes and looks at the IOP. Set by the EE when the thread starts; read only by the EE.
+	extern s32 g_rx6h_ee_wait_cycles;
 	void ReleaseStartHold();
 	inline bool StartHoldPendingForTests() { return g_start_hold_pending; }
 
@@ -248,7 +252,13 @@ namespace IopThread
 		// An IOP reboot handshakes through these words; the lag rules hold the bound tight for a while after one.
 		g_thread.NoteEeMailboxAccess(cycle);
 		if (mode == IopThreadMode::Threaded)
+		{
+			// RX6H: with a longer event horizon the watermark can be more than the near bound behind the EE, and the IOP
+			// never runs past it; publish first so the wait below can end.
+			if (g_rx6h_ee_wait_cycles > kEeWaitCycles)
+				g_thread.PublishWatermark(cycle);
 			g_thread.CheckNearLag(cycle);
+		}
 	}
 
 	/// EE thread. The EE started a SIF DMA on `channel` (0: it armed SIF0 to receive, 1: it sent on SIF1), before its pump runs. A request

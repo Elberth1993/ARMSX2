@@ -47,6 +47,7 @@ namespace IopThread
 	Thread g_thread;
 
 	bool g_start_hold_pending = false;
+	s32 g_rx6h_ee_wait_cycles = kEeWaitCycles;
 
 	std::atomic<bool> g_pause_requested{false};
 
@@ -259,8 +260,16 @@ namespace IopThread
 				const s32 cap = Host::GetBaseIntSettingValue("EmuCore/Speedhacks", "Rx6hIopSliceCap", 0);
 				params.rx6h_slice_cap = (s_mode == IopThreadMode::Threaded && cap > 0) ? ClampLag(cap) : 0;
 			}
-			Console.WriteLn("IOP thread: RX6H slice cap %lld EE cycles, tight lag %d", static_cast<long long>(params.rx6h_slice_cap),
-				static_cast<int>(params.rules.tight));
+			// RX6H: o horizonte do teste de eventos da EE no modo Threaded ([EmuCore/Speedhacks] Rx6hEeWaitCycles: 3072, o padrao,
+			// 6144 ou 12288). Outro valor, ou um limite menor que 4 vezes o horizonte, fica em 3072.
+			{
+				const s32 w = Host::GetBaseIntSettingValue("EmuCore/Speedhacks", "Rx6hEeWaitCycles", kEeWaitCycles);
+				const bool ok = (w == 2 * kEeWaitCycles || w == 4 * kEeWaitCycles) && params.lag >= 4 * w && params.rules.tight >= 4 * w;
+				g_rx6h_ee_wait_cycles = (s_mode == IopThreadMode::Threaded && ok) ? w : kEeWaitCycles;
+			}
+			Console.WriteLn("IOP thread: RX6H slice cap %lld EE cycles, tight lag %d, EE event horizon %d, defer SIF %d",
+				static_cast<long long>(params.rx6h_slice_cap), static_cast<int>(params.rules.tight), static_cast<int>(g_rx6h_ee_wait_cycles),
+				EmuConfig.Speedhacks.iopThreadDeferSif ? 1 : 0);
 			params.idle_spin_ns = s_idle_spin_ns;
 			params.start_ee_cycle = cpuRegs.cycle;
 			params.start_iop_pos = IopPosition();
@@ -387,7 +396,13 @@ namespace IopThread
 				// The lag bound is the EE's to change; nothing else of Start()'s parameters is meant to change under a
 				// running thread.
 				if (s_mode == IopThreadMode::Threaded)
-					g_thread.SetLag(ClampLag(EmuConfig.Speedhacks.iopThreadLag));
+				{
+					const s32 lag = ClampLag(EmuConfig.Speedhacks.iopThreadLag);
+					g_thread.SetLag(lag);
+					// RX6H: the event horizon must stay a quarter of the bound or less (MakeParams).
+					if (lag < 4 * g_rx6h_ee_wait_cycles)
+						g_rx6h_ee_wait_cycles = kEeWaitCycles;
+				}
 				return;
 			}
 			StopRunningThread();
