@@ -596,6 +596,7 @@ s32 SPU2freeze(FreezeAction mode, freezeData* data)
 			Rx6hSpuLazyReset(); // RX6H: vozes paradas preguicosas
 			return SPU2Savestate::ThawIt(spud);
 		case FreezeAction::Save:
+			Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas -- SP e DecPosRead em dia antes de salvar
 			return SPU2Savestate::FreezeIt(spud);
 
 			jNO_DEFAULT;
