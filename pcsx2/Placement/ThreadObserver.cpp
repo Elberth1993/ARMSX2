@@ -743,6 +743,8 @@ namespace ThreadObserver
 		const u64 forced = s_forced[i].load(std::memory_order_relaxed);
 		Placement::SetAffinity(tid, forced != 0 ? forced : AppMask(role));
 		Rx6hProf::ThreadStart(RoleName(role)); // RX6H: medidor
+		if (Rx6hProf::g_counting.load(std::memory_order_relaxed))
+			s_trace.store(true, std::memory_order_relaxed); // RX6H: medidor -- janelas do Placement (CPU por thread, espera da EE) no log
 		// The IOP and GS back threads come and go with settings and renderers: the plan changes with them.
 		if (role == Role::IOP || role == Role::GSBack)
 			Placement::Replan();
