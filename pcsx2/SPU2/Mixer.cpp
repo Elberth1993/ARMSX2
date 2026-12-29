@@ -5,6 +5,7 @@
 #include "Host.h"
 #include "Placement/Rx6hProf.h"
 #include <cstdio>
+#include <cstring>
 #include "common/ARCADE.h"
 #include "SPU2/Debug.h"
 #include "SPU2/defs.h"
@@ -540,6 +541,16 @@ namespace
 			Rx6hProf::Count(Rx6hProf::SpuSleepRisky);
 			return false;
 		}
+		// O cabecalho do bloco atual e lido no inicio de cada tick. Se o tick que acabou de passar trocou de bloco, o
+		// cabecalho novo ainda nao foi lido (LoopFlags e LoopStartA); a voz faz mais um tick antes de dormir.
+		{
+			const s8 flags = *GetMemPtr(head) >> 8;
+			if (flags != vc.LoopFlags || ((flags & XAFLAG_LOOP_START) && !vc.LoopMode && vc.LoopStartA != head))
+			{
+				Rx6hProf::Count(Rx6hProf::SpuSleepNow);
+				return false;
+			}
+		}
 		const s32 need = static_cast<s32>(vc.DecPosWrite - vc.DecPosRead) - 12;
 		const u32 p = LazyPitch(vc);
 		if (need <= 0)
@@ -560,6 +571,105 @@ namespace
 		L.valid = true;
 		Rx6hProf::Count(Rx6hProf::SpuSleepOk);
 		return true;
+	}
+
+	// Voz parada: anda pela memoria sem tocar. Faz os ticks [ta, tb) de uma vez, exatamente como MixVoice faria tick a
+	// tick (cabecalho do bloco a cada tick, uma palavra nova quando o buffer cai para 12 ou menos, fim de bloco com loop e
+	// ENDX, SP e DecPosRead), mas pulando de leitura em leitura em vez de tick em tick. Para antes de qualquer tick em que
+	// a voz bateria num endereco de IRQ ou leria um cabecalho numa area que o mixer escreve, e devolve esse tick (o
+	// estado fica exato no inicio dele, para o tick a tick continuar). Devolve tb se fez tudo.
+	// Vale so para voz parada, sem modulacao, sem volume deslizando e com SP >= 0 (StoppedWalkOk).
+	__forceinline bool StoppedWalkOk(const V_Voice& vc)
+	{
+		return vc.ADSR.Phase == V_ADSR::PHASE_STOPPED && !vc.Modulated && !vc.Volume.Left.Enable && !vc.Volume.Right.Enable &&
+			   vc.SP >= 0 && vc.SP < 0x40000000;
+	}
+
+	u32 StoppedWalk(V_Core& core, uint v, u32 ta, u32 tb, const IrqWatch& irq)
+	{
+		V_Voice& vc = core.Voices[v];
+		const u64 p = std::min<u32>(vc.Pitch, 0x3FFF);
+		const u64 sp0 = static_cast<u64>(vc.SP);
+		const u32 rd0 = vc.DecPosRead;
+		u32 t = ta;
+		while (t != tb)
+		{
+			// Cabecalho do bloco atual, lido no inicio de cada tick.
+			const u32 head = vc.NextA & 0xFFFF8;
+			if (head == irq.a[0] || head == irq.a[1] || LazyRisky(head))
+			{
+				break;
+			}
+			vc.LoopFlags = *GetMemPtr(head) >> 8;
+			if ((vc.LoopFlags & XAFLAG_LOOP_START) && !vc.LoopMode)
+				vc.LoopStartA = head;
+
+			// Proximo tick (>= t) em que o buffer cai para 12 ou menos.
+			const s64 need = static_cast<s32>(vc.DecPosWrite - rd0) - 12;
+			u32 td = t;
+			if (need > 0)
+			{
+				const s64 num = need * 4096 - static_cast<s64>(sp0);
+				if (num > 0)
+				{
+					if (p == 0)
+					{
+						t = tb;
+						break;
+					}
+					const u64 k = (static_cast<u64>(num) + p - 1) / p;
+					if (k >= static_cast<u32>(tb - ta))
+					{
+						t = tb;
+						break;
+					}
+					if (static_cast<s32>(ta + static_cast<u32>(k) - t) > 0)
+						td = ta + static_cast<u32>(k);
+				}
+			}
+			if (static_cast<s32>(td - tb) >= 0)
+			{
+				t = tb;
+				break;
+			}
+
+			// A leitura do tick td: os enderecos que ela confere com o IRQ, antes de mudar qualquer coisa.
+			const u32 a1 = vc.NextA;
+			const u32 n1 = (a1 + 1) & 0xFFFFF;
+			bool hit = (a1 == irq.a[0] || a1 == irq.a[1]);
+			if ((n1 & 7) == 0)
+			{
+				const u32 a2 = (vc.LoopFlags & XAFLAG_LOOP_END) ? vc.LoopStartA : n1;
+				hit = hit || a2 == irq.a[0] || a2 == irq.a[1];
+			}
+			if (hit)
+			{
+				t = td;
+				break;
+			}
+			vc.DecPosWrite += 4;
+			vc.NextA = n1;
+			if ((n1 & 7) == 0)
+			{
+				if (vc.LoopFlags & XAFLAG_LOOP_END)
+				{
+					core.Regs.ENDX |= (1 << v);
+					vc.NextA = vc.LoopStartA;
+					if (!(vc.LoopFlags & XAFLAG_LOOP))
+						vc.Stop();
+				}
+				vc.NextA = (vc.NextA + 1) & 0xFFFFF;
+				vc.SBuffer = nullptr;
+			}
+			t = td + 1;
+		}
+		if (t != ta)
+		{
+			const u64 total = sp0 + p * static_cast<u32>(t - ta);
+			vc.SP = static_cast<s32>(total & 0xfff);
+			vc.DecPosRead = rd0 + static_cast<u32>(total >> 12);
+		}
+		return t;
 	}
 } // namespace
 
@@ -806,14 +916,13 @@ static __forceinline StereoOut32 MixCore(const uint coreidx, const VoiceMixSet& 
 	return TD + ApplyVolume(RV, thiscore.FxVol);
 }
 
-void spu2Mix()
+// RX6H: a parte de cada tick antes das vozes (leitura das entradas), separada para o som em blocos.
+static __forceinline void MixTickInput(const bool arcade_spdif, StereoOut32& RawInput0, StereoOut32 InputData[2])
 {
 	// Note: Playmode 4 is SPDIF, which overrides other inputs.
 	// An arcade board's SPDIF (Time Crisis 4's EXSOUND board) consumes core 0's input at the HiFi rate,
 	// two samples per read, and has no transmitter we emulate: its raw ADMA input is mixed directly,
 	// bypassing InpVol (PCSX2x6). A console's SPDIF stays silent here.
-	const bool arcade_spdif = Arcade::IsActive() && (PlayMode & 4);
-	StereoOut32 RawInput0;
 	if (arcade_spdif)
 	{
 		const StereoOut32 hifi = Cores[0].ReadInput_HiFi();
@@ -824,7 +933,7 @@ void spu2Mix()
 	{
 		RawInput0 = Cores[0].ReadInput();
 	}
-	StereoOut32 InputData[2] =
+	const StereoOut32 data[2] =
 		{
 			// SPDIF is on Core 0:
 			// Fixme:
@@ -834,19 +943,20 @@ void spu2Mix()
 
 			// CDDA is on Core 1:
 			(PlayMode & 8) ? StereoOut32::Empty : ApplyVolume(Cores[1].ReadInput(), Cores[1].InpVol)};
+	InputData[0] = data[0];
+	InputData[1] = data[1];
 
 #ifdef PCSX2_DEVBUILD
 	WaveDump::WriteCore(0, CoreSrc_Input, InputData[0]);
 	WaveDump::WriteCore(1, CoreSrc_Input, InputData[1]);
 #endif
 
-	// Todo: Replace me with memzero initializer!
-	VoiceMixSet VoiceData[2] = {{StereoOut32(), StereoOut32()}, {StereoOut32(), StereoOut32()}}; // mixed voice data for each core.
+}
 
-	const IrqWatch irq;
-	MixCoreVoices(VoiceData[0], 0, irq);
-	MixCoreVoices(VoiceData[1], 1, irq);
-
+// RX6H: a parte de cada tick depois das vozes (cores, reverb, saida, OutPos), separada para o som em blocos.
+static __forceinline void MixTickFinish(const bool arcade_spdif, const StereoOut32& RawInput0, const StereoOut32 InputData[2],
+	const VoiceMixSet VoiceData[2], const IrqWatch& irq)
+{
 	StereoOut32 Ext(MixCore(0, VoiceData[0], InputData[0], StereoOut32::Empty, irq));
 
 	if (arcade_spdif)
@@ -908,6 +1018,330 @@ void spu2Mix()
 		OutPos = 0;
 }
 
+void spu2Mix()
+{
+	// Note: Playmode 4 is SPDIF, which overrides other inputs.
+	// An arcade board's SPDIF (Time Crisis 4's EXSOUND board) consumes core 0's input at the HiFi rate,
+	// two samples per read, and has no transmitter we emulate: its raw ADMA input is mixed directly,
+	// bypassing InpVol (PCSX2x6). A console's SPDIF stays silent here.
+	const bool arcade_spdif = Arcade::IsActive() && (PlayMode & 4);
+	StereoOut32 RawInput0;
+	StereoOut32 InputData[2];
+	MixTickInput(arcade_spdif, RawInput0, InputData);
+
+	// Todo: Replace me with memzero initializer!
+	VoiceMixSet VoiceData[2] = {{StereoOut32(), StereoOut32()}, {StereoOut32(), StereoOut32()}}; // mixed voice data for each core.
+
+	const IrqWatch irq;
+	MixCoreVoices(VoiceData[0], 0, irq);
+	MixCoreVoices(VoiceData[1], 1, irq);
+
+	MixTickFinish(arcade_spdif, RawInput0, InputData, VoiceData, irq);
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// RX6H: som em blocos (decisions/2026-12-29-rx6h-ps2-som-em-blocos-completo.md).
+//
+// Duas partes, as duas exatas (o jogo ve os mesmos valores, nos mesmos momentos da IOP, que no tick a tick):
+//
+// 1. Adiar: o SPU2 nao e calculado a cada chamada da IOP (SPU2async, ~1 por tick), mas so quando algo de fora
+//    precisa dele: escrita de registro, DMA, leitura de registro que o mixer muda, ou um tick que faz algo para
+//    fora (interrupcao, fim de DMA, troca de metade do anel de auto-DMA). Rx6hSpuSafeTicks diz quantos ticks
+//    seguidos, a partir do ultimo calculado, nao fazem nada para fora; enquanto os ticks devidos couberem ai, a
+//    chamada so anda o DMA (CheckDMAProgress, que nao depende do mixer) e volta. As leituras de registros que o
+//    mixer nao muda (volumes escritos, pitch, ADSR1/2, SSA, e o ENVX de voz parada) sao respondidas na hora.
+//
+// 2. Calcular em bloco: quando os ticks devidos sao varios e nenhuma voz le memoria que o proprio bloco escreve
+//    (saidas 0x400-0x27FF, reverb), cada voz e calculada pelo bloco inteiro de uma vez (as que dormem pulam o bloco),
+//    e depois os cores tick a tick (entrada, reverb, saida), na ordem de sempre. Voz modulada ou ruido: tick a tick.
+// ---------------------------------------------------------------------------------------------------------------------
+namespace
+{
+	constexpr u32 kBlockMax = 1024;
+	VoiceMixSet s_block_mix[2][kBlockMax];
+
+	// Intervalo circular [start, start + len) na memoria de 0x100000 palavras.
+	__forceinline bool RangeHits(u32 start, u32 len, u32 lo, u32 hi) // [lo, hi)
+	{
+		start &= 0xFFFFF;
+		if (len >= 0x100000)
+			return true;
+		const u32 end = start + len;
+		if (end <= 0x100000)
+			return start < hi && lo < end;
+		return (start < hi && lo < 0x100000) || (0 < hi && lo < (end & 0xFFFFF));
+	}
+
+	__forceinline bool RangeHasAddr(u32 start, u32 len, u32 a)
+	{
+		return RangeHits(start, len, a & 0xFFFFF, (a & 0xFFFFF) + 1);
+	}
+
+	// Palavras que uma voz pode ler em n ticks: no maximo uma palavra por tick (DecodeSamples), mais o cabecalho de
+	// cada bloco, e folga. As leituras partem do bloco atual ou do LoopStartA (e de pontos ja lidos depois deles).
+	__forceinline u32 VoiceWords(u32 n)
+	{
+		return 2 * (n + n / 7) + 32;
+	}
+
+	// A voz dorme o resto do bloco inteiro (do tick t0 ate t0 + n - 1)?
+	__forceinline bool SleepsThrough(uint c, uint v, u32 t0, u32 n)
+	{
+		const LazyVoice& L = s_lazy[c][v];
+		return s_lazy_mode == 1 && L.valid && (L.never || static_cast<s32>(L.next - (t0 + n)) >= 0);
+	}
+
+	// Alguma voz le, nos proximos n ticks, uma das faixas [lo, hi)?
+	bool VoicesRead(u32 n, u32 lo, u32 hi)
+	{
+		const u32 w = VoiceWords(n);
+		for (uint c = 0; c < 2; c++)
+		{
+			for (uint v = 0; v < V_Core::NumVoices; v++)
+			{
+				const V_Voice& vc = Cores[c].Voices[v];
+				if (SleepsThrough(c, v, Cycles + 1, n))
+				{
+					if (RangeHits(vc.NextA & 0xFFFF8, 8, lo, hi))
+						return true;
+					continue;
+				}
+				if (RangeHits(vc.NextA & 0xFFFF8, w, lo, hi) || RangeHits(vc.LoopStartA & 0xFFFF8, w, lo, hi))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	bool VoicesReadAddr(u32 n, u32 a)
+	{
+		return VoicesRead(n, a & 0xFFFFF, (a & 0xFFFFF) + 1);
+	}
+} // namespace
+
+// Quantos ticks seguidos, depois do ultimo calculado, nao fazem nada que se veja de fora do SPU2.
+u32 Rx6hSpuSafeTicksImpl(u32 cap)
+{
+	if (PlayMode != 0 || Arcade::IsActive())
+		return 0;
+	u32 safe = cap;
+	const u32 pos = OutPos; // OutPos do proximo tick
+	const auto upto = [&safe, pos](u32 out_target) { // o tick cujo OutPos e out_target nao pode ser adiado
+		safe = std::min(safe, (out_target - pos) & 0x1FF);
+	};
+	for (uint c = 0; c < 2; c++)
+	{
+		const V_Core& core = Cores[c];
+		// Troca de metade do anel do auto-DMA (ReadInput: OutPos 0, 0x80, 0x100, 0x180).
+		if (core.InputDataLeft >= 0x100 || (core.AutoDMACtrl & (c + 1)))
+			safe = std::min(safe, (0x80 - (pos & 0x7F)) & 0x7F);
+		// Fim da transferencia simulada (ReadInput: interrupcao do DMA quando chega a 0).
+		if (core.InputDataTransferred)
+			safe = std::min(safe, (core.InputDataTransferred + 0x17F) / 0x180 - 1);
+	}
+	for (uint i = 0; i < 2; i++)
+	{
+		if (!Cores[i].IRQEnable)
+			continue;
+		const u32 a = Cores[i].IRQA & 0xFFFFF;
+		// ReadInput confere o endereco da entrada lida (com o bit 0x200 apagado).
+		for (uint c = 0; c < 2; c++)
+		{
+			const u32 off = (Cores[i].IRQA & 0xfffffdff) - (0x2000 + (c << 10));
+			if (off < 0x200)
+				upto(off);
+		}
+		// Escritas do mixer (base + OutPos).
+		static constexpr u32 kBases[] = {0x400, 0x600, 0xC00, 0xE00, 0x800, 0xA00, 0x1000, 0x1200, 0x1400, 0x1600, 0x1800,
+			0x1A00, 0x1C00, 0x1E00};
+		for (const u32 b : kBases)
+			if (a - b < 0x200)
+				upto(a - b);
+		// Reverb (DoReverb confere o IRQA com os enderecos do reverb a cada tick, com esta mesma condicao).
+		for (uint c = 0; c < 2; c++)
+			if (Cores[c].FxEnable && Cores[i].IRQA >= Cores[c].EffectsStartA && Cores[i].IRQA <= Cores[c].EffectsEndA)
+				safe = 0;
+		// Vozes.
+		if (safe > 0 && VoicesReadAddr(safe, a))
+			safe = 0;
+	}
+	return safe;
+}
+
+// O bloco de n ticks pode ser calculado voz por voz?
+static bool BlockOk(u32 n)
+{
+	if (n < 2 || PlayMode != 0 || Arcade::IsActive() || s_lazy_mode == 2)
+		return false;
+	for (uint c = 0; c < 2; c++)
+	{
+		const V_Core& core = Cores[c];
+		for (uint v = 0; v < V_Core::NumVoices; v++)
+		{
+			const V_Voice& vc = core.Voices[v];
+			if (vc.Modulated || (vc.Noise && vc.ADSR.Phase > V_ADSR::PHASE_STOPPED))
+				return false;
+		}
+		// O reverb le a sua area a cada tick; se ela cair onde as vozes escrevem (0x400-0xFFF), a ordem importa.
+		if (core.FxEnable && RangeHits(core.EffectsStartA & 0xFFFF8, (core.EffectsEndA - (core.EffectsStartA & 0xFFFF8)) + 1, 0x400, 0x1000))
+			return false;
+	}
+	// Nenhuma voz pode ler o que o bloco escreve: saidas e entrada (0x400-0x27FF) e o reverb ligado.
+	if (VoicesRead(n, 0x400, 0x2800))
+		return false;
+	for (uint c = 0; c < 2; c++)
+	{
+		const V_Core& core = Cores[c];
+		if (!core.FxEnable)
+			continue;
+		if ((core.EffectsEndA & 0xFFFFF) < (core.EffectsStartA & 0xFFFF8))
+			return false;
+		if (VoicesRead(n, core.EffectsStartA & 0xFFFF8, (core.EffectsEndA & 0xFFFFF) + 1))
+			return false;
+	}
+	return true;
+}
+
+// Calcula n ticks (os KeyOn/KeyOff pendentes ja aplicados pelo chamador). Devolve false sem mexer em nada se o
+// bloco nao pode ser voz por voz.
+bool Rx6hSpuMixBlockImpl(u32 n)
+{
+	if (n > kBlockMax || !BlockOk(n))
+		return false;
+	if (s_lazy_mode < 0)
+		s_lazy_mode = Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoices", true) ?
+						  (Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoicesCheck", false) ? 2 : 1) : 0;
+
+	const u32 c0 = Cycles;
+	const u16 o0 = OutPos;
+	const IrqWatch irq;
+	std::memset(s_block_mix, 0, sizeof(s_block_mix[0][0]) * n);
+	std::memset(s_block_mix[1], 0, sizeof(s_block_mix[0][0]) * n);
+
+	for (uint c = 0; c < 2; c++)
+	{
+		V_Core& thiscore = Cores[c];
+		for (uint v = 0; v < V_Core::NumVoices; v++)
+		{
+			u32 k0 = 0; // primeiro tick do bloco que ainda falta fazer tick a tick
+			V_Voice& wv = thiscore.Voices[v];
+			if (s_lazy_mode == 1 && StoppedWalkOk(wv))
+			{
+				// Voz parada: o bloco inteiro de uma vez (de leitura em leitura).
+				LazyVoice& L = s_lazy[c][v];
+				if (L.valid)
+				{
+					LazyAt(wv, L, c0 + 1, wv.SP, wv.DecPosRead);
+					L.valid = false;
+				}
+				Cycles = c0 + 1;
+				OutPos = o0;
+				k0 = StoppedWalk(thiscore, v, c0 + 1, c0 + 1 + n, irq) - (c0 + 1);
+				Rx6hProf::Count(Rx6hProf::SpuWalkTicks, k0);
+				Rx6hProf::Count(Rx6hProf::SpuVoicesStopped, k0);
+				if (v == 1 || v == 3)
+				{
+					const u32 base = (v == 1) ? ((c == 0) ? 0x400 : 0xc00) : ((c == 0) ? 0x600 : 0xe00);
+					for (u32 k = 0; k < k0; k++)
+						spu2M_WriteFast(base + ((o0 + k) & 0x1FF), 0, irq);
+				}
+				if (k0 == n)
+					continue;
+				Rx6hProf::Count(Rx6hProf::SpuWalkStops);
+			}
+			else if (SleepsThrough(c, v, c0 + 1, n))
+			{
+				// Dorme o bloco inteiro: so a copia 0 das vozes 1 e 3.
+				Rx6hProf::Count(Rx6hProf::SpuLazySkipped, n);
+				Rx6hProf::Count(Rx6hProf::SpuVoicesStopped, n);
+				if (v == 1 || v == 3)
+				{
+					const u32 base = (v == 1) ? ((c == 0) ? 0x400 : 0xc00) : ((c == 0) ? 0x600 : 0xe00);
+					for (u32 k = 0; k < n; k++)
+						spu2M_WriteFast(base + ((o0 + k) & 0x1FF), 0, irq);
+				}
+				continue;
+			}
+			const V_VoiceGates& gate = thiscore.VoiceGates[v];
+			for (u32 k = k0; k < n; k++)
+			{
+				Cycles = c0 + 1 + k;
+				OutPos = static_cast<u16>((o0 + k) & 0x1FF);
+				StereoOut32 VVal;
+				bool playing;
+				if (!LazyMixVoice(c, v, irq, VVal, playing))
+					playing = MixVoice(c, v, irq, VVal);
+				if (!playing)
+				{
+					Rx6hProf::Count(Rx6hProf::SpuVoicesStopped);
+					continue;
+				}
+				Rx6hProf::Count(Rx6hProf::SpuVoicesPlaying);
+				VoiceMixSet& d = s_block_mix[c][k];
+				d.Dry.Left += VVal.Left & gate.DryL;
+				d.Dry.Right += VVal.Right & gate.DryR;
+				d.Wet.Left += VVal.Left & gate.WetL;
+				d.Wet.Right += VVal.Right & gate.WetR;
+			}
+		}
+	}
+	s_lazy_done = c0 + n; // as vozes ja passaram por todos os ticks do bloco
+
+	const bool arcade_spdif = Arcade::IsActive() && (PlayMode & 4);
+	OutPos = o0;
+	for (u32 k = 0; k < n; k++)
+	{
+		Cycles = c0 + 1 + k;
+		StereoOut32 RawInput0;
+		StereoOut32 InputData[2];
+		MixTickInput(arcade_spdif, RawInput0, InputData);
+		const VoiceMixSet VoiceData[2] = {s_block_mix[0][k], s_block_mix[1][k]};
+		MixTickFinish(arcade_spdif, RawInput0, InputData, VoiceData, irq); // anda o OutPos
+	}
+	Cycles = c0 + n;
+	return true;
+}
+
+// Uma leitura deste registro (endereco & 0xFFFF, abaixo de 0x800) depende do mixer estar em dia?
+bool Rx6hSpuReadNeedsMixImpl(u32 mem)
+{
+	if (mem >= 0x800)
+		return true;
+	const uint c = (mem & 0x400) ? 1 : 0;
+	const u32 o = mem & 0x3FF;
+	if (o < 0x180)
+	{
+		const V_Voice& vc = Cores[c].Voices[o >> 4];
+		const bool key_pending = ((Cores[c].KeyOn | Cores[c].KeyOff) >> (o >> 4)) & 1; // aplicado no proximo tick
+		switch (o & 0xF)
+		{
+			case 0x0: // VOLL (o valor escrito)
+			case 0x2: // VOLR
+			case 0x4: // PITCH
+			case 0x6: // ADSR1
+			case 0x8: // ADSR2
+				return false;
+			case 0xA: // ENVX: so anda com a voz tocando
+				return key_pending || vc.ADSR.Phase > V_ADSR::PHASE_STOPPED;
+			case 0xC: // VOLXL: so anda deslizando
+				return key_pending || vc.Volume.Left.Enable;
+			case 0xE:
+				return key_pending || vc.Volume.Right.Enable;
+		}
+		return true;
+	}
+	if (o >= 0x180 && o < 0x19A) // PMON, NON, VMIX(E)L/R, MMIX: so mudam por escrita
+		return false;
+	if (o >= 0x1C0 && o < 0x1C0 + 12 * V_Core::NumVoices)
+	{
+		// SSA so muda por escrita ou no KeyOn (alinha o endereco); LSAX e NAX mudam a cada tick.
+		const uint v = (o - 0x1C0) / 12;
+		return ((o - 0x1C0) % 12) >= 4 || (((Cores[c].KeyOn | Cores[c].KeyOff) >> v) & 1);
+	}
+	return true;
+}
+
 MULTI_ISA_UNSHARED_END
 
 // RX6H: as vozes paradas preguicosas sao chamadas de fora do mixer (spu2.cpp, Dma.cpp), fora do namespace do ISA.
@@ -915,10 +1349,27 @@ MULTI_ISA_UNSHARED_END
 void Rx6hSpuLazySync()
 {
 	MULTI_ISA_SELECT(Rx6hSpuLazySyncImpl)();
+	Rx6hSpuBlocksInvalidate(); // RX6H: som em blocos -- o estado mudou por fora, o horizonte vale de novo so depois do proximo calculo
 }
 
 void Rx6hSpuLazyReset()
 {
 	MULTI_ISA_SELECT(Rx6hSpuLazyResetImpl)();
+	Rx6hSpuBlocksInvalidate();
+}
+
+u32 Rx6hSpuSafeTicks(u32 cap)
+{
+	return MULTI_ISA_SELECT(Rx6hSpuSafeTicksImpl)(cap);
+}
+
+bool Rx6hSpuMixBlock(u32 n)
+{
+	return MULTI_ISA_SELECT(Rx6hSpuMixBlockImpl)(n);
+}
+
+bool Rx6hSpuReadNeedsMix(u32 mem)
+{
+	return MULTI_ISA_SELECT(Rx6hSpuReadNeedsMixImpl)(mem);
 }
 #endif

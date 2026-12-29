@@ -9,6 +9,8 @@
 
 #include "IopCounters.h"
 #include "Placement/Rx6hProf.h"
+#include "Host.h"
+#include <algorithm>
 #include "IopDma.h"
 #include "IopHw.h"
 #include "R3000A.h"
@@ -310,6 +312,13 @@ __forceinline void CheckDMAProgress(int cid)
 static constexpr uint TickInterval = 768;
 static constexpr int SanityInterval = 4800;
 
+// RX6H: som em blocos -- ligado ([EmuCore/SPU2] Rx6hSpuBlocks), teto do bloco em ticks (Rx6hSpuBlockTicks, padrao um
+// quadro: 800) e quantos ticks a partir do ultimo calculado podem ser adiados (Rx6hSpuSafeTicks; 0 depois de
+// qualquer escrita ou DMA).
+static int s_blocks_on = -1;
+static u32 s_block_ticks = 800;
+static u32 s_safe_ticks = 0;
+
 __forceinline void TimeUpdate(u64 cClocks)
 {
 	u32 dClocks = cClocks - lClocks;
@@ -334,6 +343,35 @@ __forceinline void TimeUpdate(u64 cClocks)
 	}
 
 	Rx6hProf::Count(Rx6hProf::SpuTicks, dClocks / TickInterval); // RX6H: medidor
+
+	// RX6H: som em blocos -- varios ticks de uma vez, voz por voz, quando da (Mixer.cpp, Rx6hSpuMixBlock).
+	if (s_blocks_on > 0 && dClocks >= 2 * TickInterval)
+	{
+		const u32 n = dClocks / TickInterval;
+		for (int c = 0; c < 2; c++)
+		{
+			if (Cores[c].KeyOff)
+			{
+				StopVoices(c, Cores[c].KeyOff);
+				Cores[c].KeyOff = 0;
+			}
+
+			if (Cores[c].KeyOn)
+			{
+				StartVoices(c, Cores[c].KeyOn);
+				Cores[c].KeyOn = 0;
+			}
+		}
+		if (Rx6hSpuMixBlock(n))
+		{
+			Rx6hProf::Count(Rx6hProf::SpuBlocks);
+			Rx6hProf::Count(Rx6hProf::SpuBlockTicks, n);
+			dClocks -= n * TickInterval;
+			lClocks += static_cast<u64>(n) * TickInterval;
+		}
+		// Senao o laco abaixo faz tick a tick; os KeyOn/KeyOff ja aplicados estao zerados, como depois do 1o tick.
+	}
+
 	//Update Mixing Progress
 	while (dClocks >= TickInterval)
 	{
@@ -361,6 +399,54 @@ __forceinline void TimeUpdate(u64 cClocks)
 
 	CheckDMAProgress(0);
 	CheckDMAProgress(1);
+
+	if (s_blocks_on > 0)
+		s_safe_ticks = Rx6hSpuSafeTicks(s_block_ticks);
+}
+
+// RX6H: som em blocos -- a parte de adiar (Mixer.cpp explica). may_defer: SPU2async e leituras de registro que o
+// mixer nao muda; escrita e DMA chamam TimeUpdate direto.
+void Rx6hSpuTimeUpdate(u64 cClocks, bool may_defer)
+{
+	if (s_blocks_on < 0)
+	{
+		s_blocks_on = Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hSpuBlocks", true) ? 1 : 0;
+		s_block_ticks = static_cast<u32>(std::clamp(Host::GetBaseIntSettingValue("EmuCore/SPU2", "Rx6hSpuBlockTicks", 800), 1, 1024));
+	}
+	if (!may_defer || !s_blocks_on)
+	{
+		TimeUpdate(cClocks);
+		return;
+	}
+	const u32 dClocks = cClocks - lClocks;
+	if (dClocks > (u32)-15)
+		return;
+	const u32 due = dClocks / TickInterval;
+	if (due == 0 || due > s_safe_ticks)
+	{
+		TimeUpdate(cClocks);
+		return;
+	}
+	// O DMA anda como sempre; so a parte que le ou escreve a memoria do SPU2 (FinishDMAwrite/read) precisa do
+	// mixer em dia.
+	for (int c = 0; c < 2; c++)
+	{
+		const V_Core& core = Cores[c];
+		if (core.DMAICounter > 0 && (psxRegs.cycle - core.LastClock) >= static_cast<u32>(core.DMAICounter) &&
+			((core.AutoDMACtrl & (1 << c)) != (1 << c)) && core.ReadSize)
+		{
+			TimeUpdate(cClocks);
+			return;
+		}
+	}
+	Rx6hProf::Count(Rx6hProf::SpuDeferred);
+	CheckDMAProgress(0);
+	CheckDMAProgress(1);
+}
+
+void Rx6hSpuBlocksInvalidate()
+{
+	s_safe_ticks = 0;
 }
 
 __forceinline void UpdateSpdifMode()

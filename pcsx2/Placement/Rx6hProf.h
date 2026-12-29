@@ -40,6 +40,12 @@ namespace Rx6hProf
 		SpuSleepRisky, // bloco numa area que o mixer escreve (0x400-0x1FFF, reverb)
 		SpuSleepNow, // a voz le palavra nova ja no proximo tick
 		SpuSleepOk, // dormiu
+		SpuBlocks, // blocos calculados voz por voz
+		SpuBlockTicks, // ticks dentro desses blocos
+		SpuDeferred, // chamadas da IOP adiadas (nada calculado)
+		SpuReadsNoMix, // leituras de registro respondidas sem calcular
+		SpuWalkTicks, // ticks de vozes paradas feitos de leitura em leitura
+		SpuWalkStops, // vezes que a voz parada teve de voltar ao tick a tick no meio do bloco
 		CounterCount
 	};
 

@@ -172,6 +172,9 @@ void SPU2::CreateOutputStream()
 
 void SPU2::UpdateSampleRate()
 {
+#ifdef RX6H_SPU_HARNESS
+	return; // RX6H: teste no PC, sem saida de audio
+#endif
 	if (s_output_stream && s_output_stream->GetSampleRate() == GetConsoleSampleRate())
 		return;
 
@@ -483,7 +486,7 @@ void SPU2async()
 {
 	IOP_SIDE_ASSERT();
 	Rx6hProf::Count(Rx6hProf::SpuTimeAsync); // RX6H: medidor
-	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuTimeUpdate(psxRegs.cycle, true); // RX6H: som em blocos -- pode adiar
 }
 
 u16 SPU2read(u32 rmem)
@@ -517,7 +520,11 @@ u16 SPU2read(u32 rmem)
 	else
 	{
 		Rx6hProf::Count(Rx6hProf::SpuTimeRead); // RX6H: medidor
-		TimeUpdate(psxRegs.cycle);
+		// RX6H: som em blocos -- registro que o mixer nao muda e respondido sem calcular o que esta pendente.
+		const bool no_mix = (rmem >> 16 != 0x1f80) && !Rx6hSpuReadNeedsMix(mem);
+		if (no_mix)
+			Rx6hProf::Count(Rx6hProf::SpuReadsNoMix);
+		Rx6hSpuTimeUpdate(psxRegs.cycle, no_mix);
 
 		if (rmem >> 16 == 0x1f80)
 		{
@@ -625,6 +632,12 @@ static void DCFilter(float *input)
 
 __forceinline void spu2Output(StereoOut32 out)
 {
+#ifdef RX6H_SPU_HARNESS
+	// RX6H: teste do som em blocos no PC (scratchpad/spuh) -- guarda cada amostra e nao toca nada.
+	extern void Rx6hHarnessOut(s32 l, s32 r);
+	Rx6hHarnessOut(out.Left, out.Right);
+	return;
+#endif
 	float conv[2];
 
 	conv[0] = static_cast<float>(clamp_mix(out.Left)) / INT16_MAX;
