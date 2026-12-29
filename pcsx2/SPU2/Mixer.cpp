@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Host/AudioStream.h"
+#include "Placement/Rx6hProf.h"
 #include "common/ARCADE.h"
 #include "SPU2/Debug.h"
 #include "SPU2/defs.h"
@@ -454,7 +455,11 @@ static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx, c
 	{
 		StereoOut32 VVal;
 		if (!MixVoice(coreidx, voiceidx, irq, VVal))
+		{
+			Rx6hProf::Count(Rx6hProf::SpuVoicesStopped); // RX6H: medidor
 			continue;
+		}
+		Rx6hProf::Count(Rx6hProf::SpuVoicesPlaying); // RX6H: medidor
 		const int32x2_t lr = vld1_s32(&VVal.Left);
 		const V_VoiceGates& gate = thiscore.VoiceGates[voiceidx];
 		dry = vadd_s32(dry, vand_s32(lr, vld1_s32(&gate.DryL)));

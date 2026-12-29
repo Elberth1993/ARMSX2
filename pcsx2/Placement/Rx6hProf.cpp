@@ -12,6 +12,7 @@
 
 std::atomic<bool> Rx6hProf::g_counting{false};
 std::atomic<unsigned long long> Rx6hProf::g_counters[Rx6hProf::CounterCount] = {};
+std::atomic<unsigned long long> Rx6hProf::g_spu_reads[Rx6hProf::kSpuRegHist] = {};
 
 #if defined(__linux__) && defined(__aarch64__)
 
@@ -137,7 +138,7 @@ namespace
 	}
 
 	constexpr const char* kCounterNames[Rx6hProf::CounterCount] = {"gs_clear_calls", "gs_clear_fast_pages",
-		"gs_clear_slow_calls", "gs_clear_slow_offset", "gs_clear_slow_px32", "gs_clear_slow_px24", "gs_clear_slow_px16",
+		"gs_clear_slow_calls", "gs_clear_slow_offset", "gs_clear_slow_px32", "gs_clear_slow_px24", "gs_clear_slow_px16", "gs_clear_checks", "gs_clear_check_bad", "spu_voices_playing", "spu_voices_stopped",
 		"spu_time_async", "spu_time_read", "spu_time_write", "spu_time_dma", "spu_ticks", "spu_irq"};
 
 	// Uma linha por escrita (a cada 5 s): tempo e os contadores acumulados.
@@ -166,10 +167,29 @@ namespace
 		std::fclose(f);
 	}
 
+	// Leituras de registro do SPU2: endereco (mem & 0xFFF) e total acumulado, so os que foram lidos.
+	void WriteSpuReads()
+	{
+		char path[64];
+		std::snprintf(path, sizeof(path), "%s/spu_leituras.csv", kDir);
+		FILE* f = std::fopen(path, "w");
+		if (!f)
+			return;
+		std::fprintf(f, "mem,leituras\n");
+		for (int i = 0; i < Rx6hProf::kSpuRegHist; i++)
+		{
+			const unsigned long long n = Rx6hProf::g_spu_reads[i].load(std::memory_order_relaxed);
+			if (n)
+				std::fprintf(f, "0x%03x,%llu\n", i << 1, n);
+		}
+		std::fclose(f);
+	}
+
 	void FlushAll()
 	{
 		std::unique_lock lock(s_write_mutex);
 		WriteCounters();
+		WriteSpuReads();
 		for (Slot& s : s_slots)
 			if (s.used.load(std::memory_order_acquire))
 				Flush(s);

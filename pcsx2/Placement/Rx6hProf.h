@@ -20,6 +20,10 @@ namespace Rx6hProf
 		GsClearSlowPx32,
 		GsClearSlowPx24,
 		GsClearSlowPx16,
+		GsClearChecks,
+		GsClearCheckBad,
+		SpuVoicesPlaying,
+		SpuVoicesStopped,
 		SpuTimeAsync,
 		SpuTimeRead,
 		SpuTimeWrite,
@@ -32,6 +36,15 @@ namespace Rx6hProf
 	// Ligados so quando o medidor esta ligado (pasta rx6h_prof).
 	extern std::atomic<bool> g_counting;
 	extern std::atomic<unsigned long long> g_counters[CounterCount];
+
+	// Histograma das leituras de registro do SPU2 (indice = endereco & 0xFFF, em palavras de 16 bits).
+	constexpr int kSpuRegHist = 2048;
+	extern std::atomic<unsigned long long> g_spu_reads[kSpuRegHist];
+	inline void CountSpuRead(unsigned int mem)
+	{
+		if (g_counting.load(std::memory_order_relaxed))
+			g_spu_reads[(mem & 0xFFFu) >> 1].fetch_add(1, std::memory_order_relaxed);
+	}
 
 	inline void Count(Counter c, unsigned long long n = 1)
 	{

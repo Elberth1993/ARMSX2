@@ -496,6 +496,7 @@ u16 SPU2read(u32 rmem)
 		core = 1;
 	}
 
+	Rx6hProf::CountSpuRead(mem); // RX6H: medidor
 	if (omem == 0x1f9001AC)
 	{
 		Cores[core].ActiveTSA = Cores[core].TSA;

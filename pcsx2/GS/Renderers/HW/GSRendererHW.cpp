@@ -14549,45 +14549,128 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 					(format == GSLocalMemory::PSM_FMT_24 ? Rx6hProf::GsClearSlowPx24 : Rx6hProf::GsClearSlowPx16),
 		static_cast<unsigned long long>(std::max(0, right - left)) * static_cast<unsigned long long>(std::max(0, bottom - top)));
 
-	if (format == GSLocalMemory::PSM_FMT_32)
-	{
-		const u32 mask = drawing_mask;
-		const u32 vcolor = vert_color & ~mask;
-		// Based on WritePixel32
-		u32* vm = m_mem.vm32();
-		for (int y = top; y < bottom; y++)
+	// O caminho pixel a pixel, num retangulo qualquer.
+	const auto write_pixels = [&](int l0, int t0, int r0, int b0) {
+		if (format == GSLocalMemory::PSM_FMT_32)
 		{
-			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
+			const u32 mask = drawing_mask;
+			const u32 vcolor = vert_color & ~mask;
+			// Based on WritePixel32
+			u32* vm = m_mem.vm32();
+			for (int y = t0; y < b0; y++)
+			{
+				GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
 
-			for (int x = left; x < right; x++)
-				vm[pa.value(x)] = vcolor | (vm[pa.value(x)] & mask);
+				for (int x = l0; x < r0; x++)
+					vm[pa.value(x)] = vcolor | (vm[pa.value(x)] & mask);
+			}
+		}
+		else if (format == GSLocalMemory::PSM_FMT_24)
+		{
+			// Based on WritePixel24
+			u32* vm = m_mem.vm32();
+			const u32 mask = drawing_mask | 0xff000000u;
+			const u32 write_color = (vert_color & 0xffffffu) & ~mask;
+			for (int y = t0; y < b0; y++)
+			{
+				GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
+
+				for (int x = l0; x < r0; x++)
+					vm[pa.value(x)] = (vm[pa.value(x)] & mask) | write_color;
+			}
+		}
+		else if (format == GSLocalMemory::PSM_FMT_16)
+		{
+			// Based on WritePixel16
+			u16* vm = m_mem.vm16();
+			for (int y = t0; y < b0; y++)
+			{
+				GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle16).paMulti(0, y);
+
+				for (int x = l0; x < r0; x++)
+					vm[pa.value(x)] = fill16 | (vm[pa.value(x)] & mask16);
+			}
+		}
+	};
+
+	// RX6H: limpeza por blocos (decisions/2026-12-28-rx6h-ps2-som-e-limpeza.md). Um bloco da memoria do GS
+	// sao 256 bytes seguidos (8x8 pixels de 32 bits, 16x8 de 16 bits), com a grade presa na origem do buffer:
+	// os blocos inteiros dentro do retangulo sao preenchidos de uma vez, as bordas pixel a pixel. Mesmo
+	// resultado na memoria; uma em cada 64 limpezas e conferida pixel a pixel, e se algum pixel nao bater o
+	// atalho e desligado ate o fim da sessao. Chave: [EmuCore/GS] Rx6hBlockClear (padrao ligada).
+	static int s_block_clear = -1;
+	if (s_block_clear < 0)
+		s_block_clear = Host::GetBaseBoolSettingValue("EmuCore/GS", "Rx6hBlockClear", true) ? 1 : 0;
+	const bool is16 = (format == GSLocalMemory::PSM_FMT_16);
+	const int bw = is16 ? 16 : 8;
+	const int xa = (left + bw - 1) & ~(bw - 1), xb = right & ~(bw - 1);
+	const int ya = (top + 7) & ~7, yb = bottom & ~7;
+	if (s_block_clear == 1 && format <= GSLocalMemory::PSM_FMT_16 && xa < xb && ya < yb)
+	{
+		const u32 mask32 = (format == GSLocalMemory::PSM_FMT_24) ? (drawing_mask | 0xff000000u) : drawing_mask;
+		const u32 color32 = (format == GSLocalMemory::PSM_FMT_24) ? ((vert_color & 0xffffffu) & ~mask32) : (vert_color & ~mask32);
+		u32* vm32 = m_mem.vm32();
+		u16* vm16 = m_mem.vm16();
+		for (int by = ya; by < yb; by += 8)
+		{
+			GSOffset::PAHelper pa = is16 ? off.assertSizesMatch(GSLocalMemory::swizzle16).paMulti(0, by) :
+										   off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, by);
+			for (int bx = xa; bx < xb; bx += bw)
+			{
+				if (is16)
+				{
+					u16* b = vm16 + (pa.value(bx) & ~127u);
+					for (int i = 0; i < 128; i++)
+						b[i] = fill16 | (b[i] & mask16);
+				}
+				else
+				{
+					u32* b = vm32 + (pa.value(bx) & ~63u);
+					for (int i = 0; i < 64; i++)
+						b[i] = color32 | (b[i] & mask32);
+				}
+			}
+		}
+		// as bordas
+		write_pixels(left, top, right, ya);
+		write_pixels(left, yb, right, bottom);
+		write_pixels(left, ya, xa, yb);
+		write_pixels(xb, ya, right, yb);
+
+		static u32 s_checks = 0;
+		if ((s_checks++ & 63) == 0)
+		{
+			Rx6hProf::Count(Rx6hProf::GsClearChecks);
+			u64 bad = 0;
+			for (int y = top; y < bottom; y++)
+			{
+				GSOffset::PAHelper pa = is16 ? off.assertSizesMatch(GSLocalMemory::swizzle16).paMulti(0, y) :
+											   off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
+				for (int x = left; x < right; x++)
+					bad += is16 ? ((vm16[pa.value(x)] & ~mask16) != fill16) : ((vm32[pa.value(x)] & ~mask32) != color32);
+			}
+			// A grade: cada pixel dos blocos inteiros tem de estar no bloco de 256 bytes do canto do seu bloco.
+			const u32 kmask = is16 ? ~127u : ~63u;
+			for (int y = ya; y < yb; y++)
+			{
+				const GSOffset& o = is16 ? off.assertSizesMatch(GSLocalMemory::swizzle16) : off.assertSizesMatch(GSLocalMemory::swizzle32);
+				GSOffset::PAHelper pa = o.paMulti(0, y);
+				GSOffset::PAHelper pb = o.paMulti(0, y & ~7);
+				for (int x = xa; x < xb; x++)
+					bad += (pa.value(x) & kmask) != (pb.value(x & ~(bw - 1)) & kmask);
+			}
+			if (bad)
+			{
+				Rx6hProf::Count(Rx6hProf::GsClearCheckBad, bad);
+				Console.Error("RX6H: limpeza por blocos diferente em %llu pixels; atalho desligado.", static_cast<unsigned long long>(bad));
+				s_block_clear = 0;
+				write_pixels(left, top, right, bottom);
+			}
 		}
 	}
-	else if (format == GSLocalMemory::PSM_FMT_24)
+	else
 	{
-		// Based on WritePixel24
-		u32* vm = m_mem.vm32();
-		const u32 mask = drawing_mask | 0xff000000u;
-		const u32 write_color = (vert_color & 0xffffffu) & ~mask;
-		for (int y = top; y < bottom; y++)
-		{
-			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
-
-			for (int x = left; x < right; x++)
-				vm[pa.value(x)] = (vm[pa.value(x)] & mask) | write_color;
-		}
-	}
-	else if (format == GSLocalMemory::PSM_FMT_16)
-	{
-		// Based on WritePixel16
-		u16* vm = m_mem.vm16();
-		for (int y = top; y < bottom; y++)
-		{
-			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle16).paMulti(0, y);
-
-			for (int x = left; x < right; x++)
-				vm[pa.value(x)] = fill16 | (vm[pa.value(x)] & mask16);
-		}
+		write_pixels(left, top, right, bottom);
 	}
 
 	// The rows written pixel by pixel.
