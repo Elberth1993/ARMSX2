@@ -7270,6 +7270,9 @@ bool GSRendererHW::SetupIA(float target_scale, float sx, float sy, bool req_vert
 	}
 
 	const bool unscale_pt_ln = !GSConfig.UserHacks_DisableSafeFeatures && (target_scale != 1.0f);
+	// RX6H: [EmuCore/GS] Rx6hLineRuns = false deixa so as linhas fora da conversao em retangulos (GSLineRuns, 7,3% do GS
+	// no X8 a 0,5x) e as desenha como linhas expandidas na GPU, sem desligar as outras "safe features". Padrao: como sempre.
+	static const bool s_rx6h_line_runs = Host::GetBaseBoolSettingValue("EmuCore/GS", "Rx6hLineRuns", true);
 	const GSDevice::FeatureSupport features = g_gs_device->Features();
 	const bool draw_aa1 = !no_rt && PRIM->AA1 && (features.aa1 || AA1LineExpandsAboveNative(target_scale));
 
@@ -7425,7 +7428,7 @@ bool GSRendererHW::SetupIA(float target_scale, float sx, float sy, bool req_vert
 					// of the quad would still write depth.
 					const bool rule_quads = target_scale == 1.0f && features.line_rule && !m_conf.ps.rov_color;
 					const LineRunResult runs = rule_quads                               ? LinesToRuleQuads(aa1_coverage) :
-					                           (unscale_pt_ln || target_scale == 1.0f) ? LinesToPixelRuns(aa1_coverage) :
+					                           ((unscale_pt_ln && s_rx6h_line_runs) || target_scale == 1.0f) ? LinesToPixelRuns(aa1_coverage) :
 					                                                                     LineRunResult::Refused;
 
 					if (runs == LineRunResult::NothingLit)
