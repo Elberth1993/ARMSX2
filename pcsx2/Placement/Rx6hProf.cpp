@@ -10,6 +10,7 @@
 
 #include "Placement/Rx6hProf.h"
 #include "Counters.h"
+#include "Memory.h"
 #include "GS/GSPerfMon.h"
 #include "GS/GSUtil.h"
 #include "IopThread/IopThreadVm.h"
@@ -20,6 +21,7 @@ std::atomic<unsigned long long> Rx6hProf::g_spu_reads[Rx6hProf::kSpuRegHist] = {
 
 #if defined(__linux__) && defined(__aarch64__)
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <cerrno>
@@ -34,8 +36,15 @@ std::atomic<unsigned long long> Rx6hProf::g_spu_reads[Rx6hProf::kSpuRegHist] = {
 #include <chrono>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <ucontext.h>
 #include <unistd.h>
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+extern std::atomic<u8*> g_rx6h_ee_rec_ptr;
+extern std::atomic<u8*> g_rx6h_ee_cold_ptr;
+u8* Rx6hEeColdBase();
+#endif
 
 namespace
 {
@@ -294,6 +303,56 @@ namespace
 		std::fclose(f);
 	}
 
+	// jit_ee.bin, once per session 4 minutes in (Writer), for reading the hot blocks on the PC: per span, a header of the
+	// span's run-time address and length (two u64, little endian) and then its bytes: the EE code cache in use
+	// [GetEERec(), recPtr) and the cold arena [cold base, cold ptr). Runs without s_write_mutex. The code is read with
+	// process_vm_readv on this process, 1 MB at a time: a region released meanwhile (the VM shutting down) makes the read
+	// fail with EFAULT instead of a fault, and the dump stops. Blocks added or patched during the copy may come out torn,
+	// which only matters for reading.
+	void DumpEeCode()
+	{
+#if defined(__aarch64__) || defined(_M_ARM64)
+		u8* const hot0 = SysMemory::GetEERec();
+		u8* const hot1 = g_rx6h_ee_rec_ptr.load(std::memory_order_relaxed);
+		u8* const cold0 = Rx6hEeColdBase();
+		u8* const cold1 = g_rx6h_ee_cold_ptr.load(std::memory_order_relaxed);
+		if (!hot1 || hot1 <= hot0)
+			return;
+		constexpr size_t kChunk = 1u << 20;
+		u8* const buf = static_cast<u8*>(std::malloc(kChunk));
+		if (!buf)
+			return;
+		char path[64];
+		std::snprintf(path, sizeof(path), "%s/jit_ee.tmp", kDir);
+		FILE* f = std::fopen(path, "wb");
+		bool ok = f != nullptr;
+		const auto span = [&](const u8* a, const u8* b) {
+			const unsigned long long h[2] = {reinterpret_cast<unsigned long long>(a), static_cast<unsigned long long>(b - a)};
+			ok = ok && std::fwrite(h, sizeof(h), 1, f) == 1;
+			for (const u8* p = a; ok && p < b; p += kChunk)
+			{
+				const size_t n = std::min<size_t>(kChunk, static_cast<size_t>(b - p));
+				struct iovec local = {buf, n};
+				struct iovec remote = {const_cast<u8*>(p), n};
+				ok = process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n) &&
+				     std::fwrite(buf, 1, n, f) == n;
+			}
+		};
+		span(hot0, hot1);
+		if (cold0 && cold1 && cold1 > cold0)
+			span(cold0, cold1);
+		if (f)
+			std::fclose(f);
+		std::free(buf);
+		char final_path[64];
+		std::snprintf(final_path, sizeof(final_path), "%s/jit_ee.bin", kDir);
+		if (ok)
+			std::rename(path, final_path);
+		else
+			std::remove(path);
+#endif
+	}
+
 	void FlushAll()
 	{
 		std::unique_lock lock(s_write_mutex);
@@ -318,6 +377,10 @@ namespace
 		{
 			std::this_thread::sleep_for(std::chrono::seconds(5));
 			FlushAll();
+			// RX6H: the EE's code once, 4 minutes in (48 flushes of 5 s), with the jit.map of the flush just done.
+			static unsigned s_flushes = 0;
+			if (++s_flushes == 48)
+				DumpEeCode();
 		}
 	}
 } // namespace

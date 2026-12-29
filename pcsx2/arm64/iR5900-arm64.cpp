@@ -223,6 +223,10 @@ static u8* s_coldBase = nullptr;
 // first. For the crash post-mortem.
 static u8* s_blocksStart = nullptr;
 static u8* s_coldPtr = nullptr;
+// RX6H: copies of recPtr and s_coldPtr for the profiler's code dump (Rx6hProf, jit_ee.bin), read from its writer thread.
+std::atomic<u8*> g_rx6h_ee_rec_ptr{nullptr};
+std::atomic<u8*> g_rx6h_ee_cold_ptr{nullptr};
+u8* Rx6hEeColdBase() { return s_coldBase; }
 static u8* s_coldPtrEnd = nullptr;
 
 static EEINST* s_pInstCache = nullptr;
@@ -2972,6 +2976,7 @@ static void recEmitColdSideExits()
 	}
 	pxAssert(armGetCurrentCodePointer() < SysMemory::GetEERecEnd());
 	s_coldPtr = armEndBlock();
+	g_rx6h_ee_cold_ptr.store(s_coldPtr, std::memory_order_relaxed);
 
 	// Each island patch opens its own write scope (armPatchCodeWord); an
 	// arena-wide Begin/EndCodeWrite here would RX-flip a concurrently open
@@ -4354,6 +4359,7 @@ static const u8* recKeepSourceWords(const void* words, u32 bytes)
 	std::memcpy(armGetWritableCodePtr(copy), words, bytes);
 	HostSys::EndCodeWriteRange(copy, bytes);
 	s_coldPtr = copy + bytes;
+	g_rx6h_ee_cold_ptr.store(s_coldPtr, std::memory_order_relaxed);
 	return copy;
 }
 
@@ -4528,6 +4534,7 @@ static void recReserve()
 	const u32 coldArenaSize = 8 * _1mb;
 	s_coldBase = poolBase - coldArenaSize;
 	s_coldPtr = s_coldBase;
+	g_rx6h_ee_cold_ptr.store(s_coldPtr, std::memory_order_relaxed);
 	s_coldPtrEnd = poolBase - _64kb;
 
 	recPtr = SysMemory::GetEERec();
@@ -4616,9 +4623,11 @@ static void recResetRaw()
 
 	const u8* dispEnd = armGetCurrentCodePointer();
 	recPtr = armEndBlock();
+	g_rx6h_ee_rec_ptr.store(recPtr, std::memory_order_relaxed);
 	s_blocksStart = recPtr;
 
 	s_coldPtr = s_coldBase;
+	g_rx6h_ee_cold_ptr.store(s_coldPtr, std::memory_order_relaxed);
 
 	Console.WriteLn(Color_Green, "EE ARM64: Dispatcher generated at %p (%zu bytes)", dispStart, (size_t)(dispEnd - dispStart));
 
@@ -4957,6 +4966,8 @@ static void recShutdown()
 	safe_free(s_pInstCache);
 	s_nInstCacheSize = 0;
 
+	g_rx6h_ee_rec_ptr.store(nullptr, std::memory_order_relaxed);
+	g_rx6h_ee_cold_ptr.store(nullptr, std::memory_order_relaxed);
 	recPtr = nullptr;
 	recPtrEnd = nullptr;
 	s_coldBase = nullptr;
@@ -6363,6 +6374,7 @@ StartRecomp:
 	Perf::ee.RegisterPC((void*)s_pCurBlockEx->fnptr, s_pCurBlockEx->x86size, s_pCurBlockEx->startpc);
 
 	recPtr = armEndBlock();
+	g_rx6h_ee_rec_ptr.store(recPtr, std::memory_order_relaxed);
 
 	// SL-10: outline the side-exit bodies into the cold arena and patch the
 	// islands. Runs as its own emission session so the bodies land outside
@@ -6398,6 +6410,7 @@ u8* recBeginThunk()
 u8* recEndThunk()
 {
 	recPtr = armEndBlock();
+	g_rx6h_ee_rec_ptr.store(recPtr, std::memory_order_relaxed);
 	pxAssert(recPtr < SysMemory::GetEERecEnd());
 	return recPtr;
 }
