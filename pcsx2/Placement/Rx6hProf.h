@@ -46,6 +46,21 @@ namespace Rx6hProf
 		SpuReadsNoMix, // leituras de registro respondidas sem calcular
 		SpuWalkTicks, // ticks de vozes paradas feitos de leitura em leitura
 		SpuWalkStops, // vezes que a voz parada teve de voltar ao tick a tick no meio do bloco
+		// Horizonte do som em blocos: quem deu o menor valor a cada calculo, e quanto deu.
+		SpuHzPlayMode, // PlayMode != 0 ou arcade
+		SpuHzAdma, // troca de metade do anel de auto-DMA
+		SpuHzIdt, // fim da transferencia simulada
+		SpuHzIrqInput, // IRQA na entrada
+		SpuHzIrqBases, // IRQA nas saidas do mixer
+		SpuHzIrqReverb, // IRQA no reverb
+		SpuHzIrqVoices, // IRQA ao alcance de alguma voz
+		SpuHzCap, // o teto
+		SpuHz0, // horizonte 0
+		SpuHz1to15,
+		SpuHz16to127,
+		SpuHz128up,
+		SpuFlushDue, // SPU2async/leitura que passou do horizonte
+		SpuFlushDma, // fim de DMA devido
 		CounterCount
 	};
 

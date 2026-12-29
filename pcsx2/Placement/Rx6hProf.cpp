@@ -141,7 +141,10 @@ namespace
 		"gs_clear_slow_calls", "gs_clear_slow_offset", "gs_clear_slow_px32", "gs_clear_slow_px24", "gs_clear_slow_px16", "gs_clear_checks", "gs_clear_check_bad", "spu_voices_playing", "spu_voices_stopped", "spu_lazy_skipped", "spu_lazy_checks", "spu_lazy_bad",
 		"spu_time_async", "spu_time_read", "spu_time_write", "spu_time_dma", "spu_ticks", "spu_irq",
 		"spu_sleep_irq", "spu_sleep_mod", "spu_sleep_vol", "spu_sleep_risky", "spu_sleep_now", "spu_sleep_ok",
-		"spu_blocks", "spu_block_ticks", "spu_deferred", "spu_reads_nomix", "spu_walk_ticks", "spu_walk_stops"};
+		"spu_blocks", "spu_block_ticks", "spu_deferred", "spu_reads_nomix", "spu_walk_ticks", "spu_walk_stops",
+		"spu_hz_playmode", "spu_hz_adma", "spu_hz_idt", "spu_hz_irq_input", "spu_hz_irq_bases", "spu_hz_irq_reverb",
+		"spu_hz_irq_voices", "spu_hz_cap", "spu_hz_0", "spu_hz_1_15", "spu_hz_16_127", "spu_hz_128_up", "spu_flush_due",
+		"spu_flush_dma"};
 
 	// Uma linha por escrita (a cada 5 s): tempo e os contadores acumulados.
 	void WriteCounters()

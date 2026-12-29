@@ -424,6 +424,8 @@ void Rx6hSpuTimeUpdate(u64 cClocks, bool may_defer)
 	const u32 due = dClocks / TickInterval;
 	if (due == 0 || due > s_safe_ticks)
 	{
+		if (due)
+			Rx6hProf::Count(Rx6hProf::SpuFlushDue);
 		TimeUpdate(cClocks);
 		return;
 	}
@@ -435,6 +437,7 @@ void Rx6hSpuTimeUpdate(u64 cClocks, bool may_defer)
 		if (core.DMAICounter > 0 && (psxRegs.cycle - core.LastClock) >= static_cast<u32>(core.DMAICounter) &&
 			((core.AutoDMACtrl & (1 << c)) != (1 << c)) && core.ReadSize)
 		{
+			Rx6hProf::Count(Rx6hProf::SpuFlushDma);
 			TimeUpdate(cClocks);
 			return;
 		}

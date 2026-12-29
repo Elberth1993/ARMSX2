@@ -1078,11 +1078,18 @@ namespace
 		return RangeHits(start, len, a & 0xFFFFF, (a & 0xFFFFF) + 1);
 	}
 
-	// Palavras que uma voz pode ler em n ticks: no maximo uma palavra por tick (DecodeSamples), mais o cabecalho de
-	// cada bloco, e folga. As leituras partem do bloco atual ou do LoopStartA (e de pontos ja lidos depois deles).
-	__forceinline u32 VoiceWords(u32 n)
+	// Palavras que uma voz pode ler em n ticks. Consome no maximo (SP + n*pitch)/4096 amostras (SP < 4096 depois de
+	// qualquer tick; antes do primeiro, o SP da voz); o buffer decodificado vai no maximo 16 amostras a frente; cada
+	// palavra sao 4 amostras e cada bloco de 8 palavras tem 1 de cabecalho. Com folga. As leituras partem do bloco
+	// atual ou do LoopStartA (e de pontos ja lidos depois deles). Voz modulada: pitch maximo.
+	__forceinline u32 VoiceWords(const V_Voice& vc, u32 n)
 	{
-		return 2 * (n + n / 7) + 32;
+		const u64 p = vc.Modulated ? 0x3FFF : std::min<u32>(vc.Pitch, 0x3FFF);
+		const u64 sp = 4096 + (vc.SP > 0 ? static_cast<u64>(vc.SP) : 0); // o SP de uma voz dormindo esta atrasado (< 4096)
+		const u64 samples = (sp + p * n) / 4096 + 1 + 16;
+		const u64 data = samples / 4 + 2;
+		const u64 w = data + data / 7 + 16;
+		return static_cast<u32>(std::min<u64>(w, 0x100000));
 	}
 
 	// A voz dorme o resto do bloco inteiro (do tick t0 ate t0 + n - 1)?
@@ -1095,7 +1102,6 @@ namespace
 	// Alguma voz le, nos proximos n ticks, uma das faixas [lo, hi)?
 	bool VoicesRead(u32 n, u32 lo, u32 hi)
 	{
-		const u32 w = VoiceWords(n);
 		for (uint c = 0; c < 2; c++)
 		{
 			for (uint v = 0; v < V_Core::NumVoices; v++)
@@ -1107,6 +1113,7 @@ namespace
 						return true;
 					continue;
 				}
+				const u32 w = VoiceWords(vc, n);
 				if (RangeHits(vc.NextA & 0xFFFF8, w, lo, hi) || RangeHits(vc.LoopStartA & 0xFFFF8, w, lo, hi))
 					return true;
 			}
@@ -1121,24 +1128,35 @@ namespace
 } // namespace
 
 // Quantos ticks seguidos, depois do ultimo calculado, nao fazem nada que se veja de fora do SPU2.
-u32 Rx6hSpuSafeTicksImpl(u32 cap)
+static u32 SafeTicks(u32 cap, Rx6hProf::Counter& why)
 {
 	if (PlayMode != 0 || Arcade::IsActive())
+	{
+		why = Rx6hProf::SpuHzPlayMode;
 		return 0;
+	}
 	u32 safe = cap;
+	why = Rx6hProf::SpuHzCap;
 	const u32 pos = OutPos; // OutPos do proximo tick
-	const auto upto = [&safe, pos](u32 out_target) { // o tick cujo OutPos e out_target nao pode ser adiado
-		safe = std::min(safe, (out_target - pos) & 0x1FF);
+	const auto cut = [&safe, &why](u32 v, Rx6hProf::Counter r) {
+		if (v < safe)
+		{
+			safe = v;
+			why = r;
+		}
+	};
+	const auto upto = [&cut, pos](u32 out_target, Rx6hProf::Counter r) { // o tick cujo OutPos e out_target nao pode ser adiado
+		cut((out_target - pos) & 0x1FF, r);
 	};
 	for (uint c = 0; c < 2; c++)
 	{
 		const V_Core& core = Cores[c];
 		// Troca de metade do anel do auto-DMA (ReadInput: OutPos 0, 0x80, 0x100, 0x180).
 		if (core.InputDataLeft >= 0x100 || (core.AutoDMACtrl & (c + 1)))
-			safe = std::min(safe, (0x80 - (pos & 0x7F)) & 0x7F);
+			cut((0x80 - (pos & 0x7F)) & 0x7F, Rx6hProf::SpuHzAdma);
 		// Fim da transferencia simulada (ReadInput: interrupcao do DMA quando chega a 0).
 		if (core.InputDataTransferred)
-			safe = std::min(safe, (core.InputDataTransferred + 0x17F) / 0x180 - 1);
+			cut((core.InputDataTransferred + 0x17F) / 0x180 - 1, Rx6hProf::SpuHzIdt);
 	}
 	for (uint i = 0; i < 2; i++)
 	{
@@ -1150,22 +1168,31 @@ u32 Rx6hSpuSafeTicksImpl(u32 cap)
 		{
 			const u32 off = (Cores[i].IRQA & 0xfffffdff) - (0x2000 + (c << 10));
 			if (off < 0x200)
-				upto(off);
+				upto(off, Rx6hProf::SpuHzIrqInput);
 		}
 		// Escritas do mixer (base + OutPos).
 		static constexpr u32 kBases[] = {0x400, 0x600, 0xC00, 0xE00, 0x800, 0xA00, 0x1000, 0x1200, 0x1400, 0x1600, 0x1800,
 			0x1A00, 0x1C00, 0x1E00};
 		for (const u32 b : kBases)
 			if (a - b < 0x200)
-				upto(a - b);
+				upto(a - b, Rx6hProf::SpuHzIrqBases);
 		// Reverb (DoReverb confere o IRQA com os enderecos do reverb a cada tick, com esta mesma condicao).
 		for (uint c = 0; c < 2; c++)
 			if (Cores[c].FxEnable && Cores[i].IRQA >= Cores[c].EffectsStartA && Cores[i].IRQA <= Cores[c].EffectsEndA)
-				safe = 0;
+				cut(0, Rx6hProf::SpuHzIrqReverb);
 		// Vozes.
 		if (safe > 0 && VoicesReadAddr(safe, a))
-			safe = 0;
+			cut(0, Rx6hProf::SpuHzIrqVoices);
 	}
+	return safe;
+}
+
+u32 Rx6hSpuSafeTicksImpl(u32 cap)
+{
+	Rx6hProf::Counter why;
+	const u32 safe = SafeTicks(cap, why);
+	Rx6hProf::Count(why);
+	Rx6hProf::Count(safe == 0 ? Rx6hProf::SpuHz0 : (safe < 16 ? Rx6hProf::SpuHz1to15 : (safe < 128 ? Rx6hProf::SpuHz16to127 : Rx6hProf::SpuHz128up)));
 	return safe;
 }
 

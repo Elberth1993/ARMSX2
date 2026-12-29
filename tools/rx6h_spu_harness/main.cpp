@@ -362,6 +362,13 @@ int main(int argc, char** argv)
 		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuDeferred].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuReadsNoMix].load(),
 		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuTicks].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuLazySkipped].load());
 	std::printf("  tocando %llu paradas %llu\n", (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuVoicesPlaying].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuVoicesStopped].load());
+	std::printf("  hz playmode %llu adma %llu idt %llu irq_in %llu irq_bases %llu irq_rev %llu irq_voz %llu teto %llu | 0:%llu 1-15:%llu 16-127:%llu 128+:%llu\n",
+		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzPlayMode].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzAdma].load(),
+		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzIdt].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzIrqInput].load(),
+		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzIrqBases].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzIrqReverb].load(),
+		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzIrqVoices].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHzCap].load(),
+		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHz0].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHz1to15].load(),
+		(unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHz16to127].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuHz128up].load());
 	std::printf("  andou %llu paradas_no_meio %llu\n", (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuWalkTicks].load(), (unsigned long long)Rx6hProf::g_counters[Rx6hProf::SpuWalkStops].load());
 	return 0;
 }
