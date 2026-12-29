@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "SPU2/spu2.h"
+#include "Placement/Rx6hProf.h"
 #include "SPU2/defs.h"
 #include "SPU2/Debug.h"
 #include "SPU2/Dma.h"
@@ -67,6 +68,7 @@ u32 SPU2::GetConsoleSampleRate()
 void SPU2readDMA4Mem(u16* pMem, u32 size) // size now in 16bit units
 {
 	IOP_SIDE_ASSERT();
+	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	SPU2::FileLog("[%10d] SPU2 readDMA4Mem size %x\n", Cycles, size << 1);
@@ -76,6 +78,7 @@ void SPU2readDMA4Mem(u16* pMem, u32 size) // size now in 16bit units
 void SPU2writeDMA4Mem(u16* pMem, u32 size) // size now in 16bit units
 {
 	IOP_SIDE_ASSERT();
+	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	SPU2::FileLog("[%10d] SPU2 writeDMA4Mem size %x at address %x\n", Cycles, size << 1, Cores[0].TSA);
@@ -104,6 +107,7 @@ void SPU2interruptDMA7()
 void SPU2readDMA7Mem(u16* pMem, u32 size)
 {
 	IOP_SIDE_ASSERT();
+	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	SPU2::FileLog("[%10d] SPU2 readDMA7Mem size %x\n", Cycles, size << 1);
@@ -113,6 +117,7 @@ void SPU2readDMA7Mem(u16* pMem, u32 size)
 void SPU2writeDMA7Mem(u16* pMem, u32 size)
 {
 	IOP_SIDE_ASSERT();
+	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	SPU2::FileLog("[%10d] SPU2 writeDMA7Mem size %x at address %x\n", Cycles, size << 1, Cores[1].TSA);
@@ -472,6 +477,7 @@ void SPU2::CheckForConfigChanges(const Pcsx2Config& old_config)
 void SPU2async()
 {
 	IOP_SIDE_ASSERT();
+	Rx6hProf::Count(Rx6hProf::SpuTimeAsync); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 }
 
@@ -504,6 +510,7 @@ u16 SPU2read(u32 rmem)
 	}
 	else
 	{
+		Rx6hProf::Count(Rx6hProf::SpuTimeRead); // RX6H: medidor
 		TimeUpdate(psxRegs.cycle);
 
 		if (rmem >> 16 == 0x1f80)
@@ -537,6 +544,7 @@ void SPU2write(u32 rmem, u16 value)
 	// If the SPU2 isn't in in sync with the IOP, samples can end up playing at rather
 	// incorrect pitches and loop lengths.
 
+	Rx6hProf::Count(Rx6hProf::SpuTimeWrite); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	if (rmem >> 16 == 0x1f80)

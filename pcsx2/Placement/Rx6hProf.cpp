@@ -10,6 +10,9 @@
 
 #include "Placement/Rx6hProf.h"
 
+std::atomic<bool> Rx6hProf::g_counting{false};
+std::atomic<unsigned long long> Rx6hProf::g_counters[Rx6hProf::CounterCount] = {};
+
 #if defined(__linux__) && defined(__aarch64__)
 
 #include <atomic>
@@ -70,6 +73,7 @@ namespace
 			struct stat st;
 			e = (stat(kDir, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
 			s_enabled.store(e, std::memory_order_relaxed);
+			Rx6hProf::g_counting.store(e == 1, std::memory_order_relaxed);
 		}
 		return e == 1;
 	}
@@ -132,9 +136,40 @@ namespace
 		std::fclose(f);
 	}
 
+	constexpr const char* kCounterNames[Rx6hProf::CounterCount] = {"gs_clear_calls", "gs_clear_fast_pages",
+		"gs_clear_slow_calls", "gs_clear_slow_offset", "gs_clear_slow_px32", "gs_clear_slow_px24", "gs_clear_slow_px16",
+		"spu_time_async", "spu_time_read", "spu_time_write", "spu_time_dma", "spu_ticks", "spu_irq"};
+
+	// Uma linha por escrita (a cada 5 s): tempo e os contadores acumulados.
+	void WriteCounters()
+	{
+		char path[64];
+		std::snprintf(path, sizeof(path), "%s/contadores.csv", kDir);
+		struct stat st;
+		const bool fresh = stat(path, &st) != 0;
+		FILE* f = std::fopen(path, "a");
+		if (!f)
+			return;
+		if (fresh)
+		{
+			std::fprintf(f, "t_ms");
+			for (const char* n : kCounterNames)
+				std::fprintf(f, ",%s", n);
+			std::fprintf(f, "\n");
+		}
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		std::fprintf(f, "%lld", static_cast<long long>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000);
+		for (int i = 0; i < Rx6hProf::CounterCount; i++)
+			std::fprintf(f, ",%llu", Rx6hProf::g_counters[i].load(std::memory_order_relaxed));
+		std::fprintf(f, "\n");
+		std::fclose(f);
+	}
+
 	void FlushAll()
 	{
 		std::unique_lock lock(s_write_mutex);
+		WriteCounters();
 		for (Slot& s : s_slots)
 			if (s.used.load(std::memory_order_acquire))
 				Flush(s);

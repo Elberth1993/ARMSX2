@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "DebugTools/PineDraw.h"
+#include "Placement/Rx6hProf.h"
 #include "GS/Renderers/HW/GSRendererHW.h"
 #include "GS/Renderers/HW/GSHwHack.h"
 #include "GS/Renderers/HW/GSDepthCoverage.h"
@@ -14485,6 +14486,7 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 {
 	GL_INS("HW: ClearGSLocalMemory(): %08X %d,%d => %d,%d @ BP %x BW %u %s", vert_color, r.x, r.y, r.z, r.w, off.bp(),
 		off.bw(), GSUtil::GetPSMName(off.psm()));
+	Rx6hProf::Count(Rx6hProf::GsClearCalls); // RX6H: medidor
 
 	const u32 psm = (off.psm() == PSMCT32 && m_cached_ctx.FRAME.FBMSK == 0xFF000000u) ? PSMCT24 : off.psm();
 	const int format = GSLocalMemory::m_psm[psm].fmt;
@@ -14529,6 +14531,7 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 			for (u32 i = 0; i < pages_wide; i++)
 			{
 				const u32 page = (row_page + i) % GS_MAX_PAGES;
+				Rx6hProf::Count(Rx6hProf::GsClearFastPages); // RX6H: medidor
 				// A page of one word has blocks of one identity, known without reading them.
 				if (m_mem.FillPage(page, word, bits) && bits == 0xFFFFFFFFu)
 					g_texture_cache->NoteBlocksFilled(m_mem, page, 1, word);
@@ -14537,6 +14540,14 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 		if (top == bottom)
 			return;
 	}
+
+	// RX6H: medidor -- o caminho pixel a pixel
+	Rx6hProf::Count(Rx6hProf::GsClearSlowCalls);
+	if (left != 0 || top != r.top || r.top != 0)
+		Rx6hProf::Count(Rx6hProf::GsClearSlowOffset);
+	Rx6hProf::Count(format == GSLocalMemory::PSM_FMT_32 ? Rx6hProf::GsClearSlowPx32 :
+					(format == GSLocalMemory::PSM_FMT_24 ? Rx6hProf::GsClearSlowPx24 : Rx6hProf::GsClearSlowPx16),
+		static_cast<unsigned long long>(std::max(0, right - left)) * static_cast<unsigned long long>(std::max(0, bottom - top)));
 
 	if (format == GSLocalMemory::PSM_FMT_32)
 	{

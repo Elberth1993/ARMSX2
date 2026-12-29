@@ -8,6 +8,7 @@
 // Contents should be cross-platform compatible whenever possible.
 
 #include "IopCounters.h"
+#include "Placement/Rx6hProf.h"
 #include "IopDma.h"
 #include "IopHw.h"
 #include "R3000A.h"
@@ -44,6 +45,7 @@ static bool psxmode = false;
 
 void SetIrqCall(int core)
 {
+	Rx6hProf::Count(Rx6hProf::SpuIrq); // RX6H: medidor
 	//SPU2::ConLog("* SPU2: Irq Called (%04x) at cycle %d.\n", Spdif.Info, Cycles);
 	if (!(Spdif.Info & (4 << core)) && Cores[core].IRQEnable)
 	{
@@ -331,6 +333,7 @@ __forceinline void TimeUpdate(u64 cClocks)
 		lClocks = cClocks - dClocks;
 	}
 
+	Rx6hProf::Count(Rx6hProf::SpuTicks, dClocks / TickInterval); // RX6H: medidor
 	//Update Mixing Progress
 	while (dClocks >= TickInterval)
 	{

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "SPU2/defs.h"
+#include "Placement/Rx6hProf.h"
 #include "SPU2/Debug.h"
 #include "SPU2/Dma.h"
 #include "SPU2/spu2.h"
@@ -153,6 +154,7 @@ void V_Core::StartADMAWrite(u16* pMem, u32 sz)
 {
 	int size = sz;
 
+	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	if (SPU2::MsgAutoDMA())
@@ -215,6 +217,7 @@ void V_Core::PlainDMAWrite(u16* pMem, u32 size)
 		}
 	}
 
+	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	ReadSize = size;
@@ -432,6 +435,7 @@ void V_Core::FinishDMAread()
 
 void V_Core::DoDMAread(u16* pMem, u32 size)
 {
+	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
 
 	DMARPtr = pMem;
