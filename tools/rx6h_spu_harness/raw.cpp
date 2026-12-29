@@ -1,3 +1,4 @@
+#include <cstdlib>
 // Harness: definicoes cruas dos simbolos externos que o SPU2 usa (sem os cabecalhos do emulador).
 #include <cstdint>
 #include <cstring>
@@ -42,7 +43,12 @@ bool h_getbool(const char*, const char* key, bool def)
 	return def;
 }
 int h_getint(const char* sec, const char* key, int def) asm("_ZN4Host22GetBaseIntSettingValueEPKcS1_i");
-int h_getint(const char*, const char*, int def) { return def; }
+int h_getint(const char*, const char* key, int def)
+{
+	if (!std::strcmp(key, "Rx6hSpuBlockTicks") && std::getenv("RX6H_BT"))
+		return std::atoi(std::getenv("RX6H_BT"));
+	return def;
+}
 
 #define NOP(sym) extern "C" void sym##_stub() asm(#sym); extern "C" void sym##_stub() {}
 #define NOPS(id, sym) extern "C" void id() asm(sym); extern "C" void id() {}

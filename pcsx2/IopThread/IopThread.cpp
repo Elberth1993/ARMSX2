@@ -109,6 +109,7 @@ namespace IopThread
 		m_mode = m_params.mode;
 		m_lag = m_params.lag;
 		m_min_slice = std::max<s32>(m_params.min_slice, 0);
+		m_slice_cap = std::max<s64>(m_params.rx6h_slice_cap, 0);
 		m_lockstep_skew = (m_mode == IopThreadMode::Lockstep) ? std::clamp<s64>(m_params.lockstep_skew, 0, kMaxLag) : 0;
 		m_idle_spin_ns = m_params.idle_spin_ns;
 #if defined(__linux__)
@@ -168,6 +169,8 @@ namespace IopThread
 				 &m_idle_waits, &m_idle_ns, &m_sif_deferred, &m_near_waits, &m_near_wait_iterations, &m_near_wait_ns, &m_sif_deferred_applied,
 				 &m_ee_event_tests, &m_ee_ff_wait_loop, &m_ee_ff_timeout_loop, &m_ee_ff_interpreter})
 			c->Reset();
+		for (detail::Counter& c : m_rx6h_lag_spin_us)
+			c.Reset();
 
 		// A hold that is live when the thread starts keeps it stopped: the IOP comes up held at the
 		// position it was given, so there is nothing to catch up and it touches nothing.
@@ -425,7 +428,12 @@ namespace IopThread
 			const Plan plan = MakePlan(wm);
 			if (plan.run)
 			{
-				RunOneSlice(plan.target);
+				// RX6H: a capped slice publishes the IOP's position sooner (Params::rx6h_slice_cap). Only a slice with
+				// budget is capped; the rest of the budget is the next slice's.
+				u64 target = plan.target;
+				if (m_slice_cap > 0 && static_cast<s64>(target - m_iop_pos) > m_slice_cap)
+					target = m_iop_pos + static_cast<u64>(m_slice_cap);
+				RunOneSlice(target);
 				continue;
 			}
 
@@ -713,6 +721,7 @@ namespace IopThread
 		}
 		m_lag_spin_iterations.Add(iterations);
 		m_lag_stall_ns.Add(stall_ns);
+		m_rx6h_lag_spin_us[stall_ns < 20'000 ? 0 : stall_ns < 100'000 ? 1 : stall_ns < 500'000 ? 2 : 3].Add();
 		if (found_parked)
 		{
 			m_lag_spins_parked.Add();
@@ -1173,6 +1182,8 @@ namespace IopThread
 		s.idle_overshoots_unbroken = r.idle_overshoots_unbroken;
 		s.idle_overshoots_90 = r.idle_overshoots_90;
 		s.slices = m_slices.Get();
+		for (int i = 0; i < 4; i++)
+			s.rx6h_lag_spin_us[i] = m_rx6h_lag_spin_us[i].Get();
 		s.items_applied = m_items_applied.Get();
 		s.parks = m_parks.Get();
 		s.holds_entered = m_holds_entered.Get();

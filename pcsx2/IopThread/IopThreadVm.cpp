@@ -253,6 +253,14 @@ namespace IopThread
 			if (params.rules.mask & LagRule::Bit(LagRule::Stream))
 				params.sample_streams = SampleDeviceStreams;
 			params.min_slice = s_mode == IopThreadMode::Threaded ? s_min_slice : 0;
+			// RX6H: teto da fatia da IOP em ciclos da EE ([EmuCore/Speedhacks] Rx6hIopSliceCap, 0 = sem teto, o padrao): a IOP
+			// publica a posicao so no fim da fatia, e a EE que espera a IOP entrar no limite esperava a fatia inteira.
+			{
+				const s32 cap = Host::GetBaseIntSettingValue("EmuCore/Speedhacks", "Rx6hIopSliceCap", 0);
+				params.rx6h_slice_cap = (s_mode == IopThreadMode::Threaded && cap > 0) ? ClampLag(cap) : 0;
+			}
+			Console.WriteLn("IOP thread: RX6H slice cap %lld EE cycles, tight lag %d", static_cast<long long>(params.rx6h_slice_cap),
+				static_cast<int>(params.rules.tight));
 			params.idle_spin_ns = s_idle_spin_ns;
 			params.start_ee_cycle = cpuRegs.cycle;
 			params.start_iop_pos = IopPosition();

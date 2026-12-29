@@ -202,7 +202,8 @@ namespace
 	// mas so cresce): o medidor do GS (pedidos a Mali), o numero do quadro, a espera do EE pela IOP e as regras do limite.
 	constexpr const char* kIopNames[] = {"iop_lag_spins", "iop_lag_stall_ns", "iop_lag_spins_parked", "iop_lag_parked_stall_ns",
 		"iop_lag_spins_idle", "iop_lag_idle_stall_ns", "iop_emu_holds", "iop_emu_hold_stall_ns", "iop_near_wait_ns",
-		"iop_ee_event_tests", "iop_parks", "iop_idle_ns"};
+		"iop_ee_event_tests", "iop_parks", "iop_idle_ns", "iop_slices", "iop_items_applied", "iop_idle_waits", "iop_sif_ee_pumps",
+		"iop_sif_deferred", "iop_hold_requests", "iop_spin_lt20us", "iop_spin_20_100us", "iop_spin_100_500us", "iop_spin_ge500us"};
 	constexpr const char* kRuleNames[IopThread::LagRule::kCount] = {"window", "idle_out", "idle_any", "stream", "boot", "mailbox", "poll"};
 
 	void WriteExtraHeader(FILE* f)
@@ -229,7 +230,9 @@ namespace
 			std::fprintf(f, ",%llu", static_cast<unsigned long long>(g_perfmon.GetCounter(static_cast<GSPerfMon::counter_t>(i))));
 		const IopThread::Stats s = IopThread::GetStats();
 		const u64 iop[] = {s.lag_spins, s.lag_stall_ns, s.lag_spins_parked, s.lag_parked_stall_ns, s.lag_spins_idle,
-			s.lag_idle_stall_ns, s.emu_hold_requests, s.emu_hold_stall_ns, s.near_wait_ns, s.ee_event_tests, s.parks, s.idle_ns};
+			s.lag_idle_stall_ns, s.emu_hold_requests, s.emu_hold_stall_ns, s.near_wait_ns, s.ee_event_tests, s.parks, s.idle_ns,
+			s.slices, s.items_applied, s.idle_waits, s.sif_ee_pumps, s.sif_deferred, s.hold_requests, s.rx6h_lag_spin_us[0],
+			s.rx6h_lag_spin_us[1], s.rx6h_lag_spin_us[2], s.rx6h_lag_spin_us[3]};
 		static_assert(std::size(iop) == std::size(kIopNames));
 		for (const u64 v : iop)
 			std::fprintf(f, ",%llu", static_cast<unsigned long long>(v));

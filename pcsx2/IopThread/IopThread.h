@@ -248,6 +248,11 @@ namespace IopThread
 		/// spinning. 0, the default, runs whenever there is budget.
 		s32 min_slice = 0;
 
+		/// RX6H: the longest slice the threaded loop runs, in EE cycles; 0 for no cap. The IOP publishes its position only at
+		/// the end of a slice, so a slice that covers the whole lag keeps an EE that is waiting for the IOP to come within the
+		/// bound waiting for all of it. [EmuCore/Speedhacks] Rx6hIopSliceCap.
+		s64 rx6h_slice_cap = 0;
+
 		/// Lockstep only, and for tests: the IOP is kept this many EE cycles behind the EE at every handoff instead of
 		/// being brought up to it, and E2I items are applied when the IOP's own clock reaches their stamp instead of at
 		/// the moment they are posted. 0, the default, is Lockstep as it has always been. The caller clamps it to at most
@@ -396,6 +401,8 @@ namespace IopThread
 		u64 idle_waits; // IOP: times the pacing loop went idle
 		u64 idle_ns; // IOP: wall time idle, sleeping included
 		u64 sleep_barrier_membarrier; // 1 if the sleep handshake uses membarrier, 0 if the fence
+		// RX6H: lag spins by wall time (EE): under 20 us, 20 to 100, 100 to 500, 500 and over
+		u64 rx6h_lag_spin_us[4];
 	};
 
 	namespace detail
@@ -775,6 +782,7 @@ namespace IopThread
 		IopThreadMode m_mode = IopThreadMode::Off;
 		s64 m_lag = 0;
 		s64 m_min_slice = 0;
+		s64 m_slice_cap = 0; // RX6H: Params::rx6h_slice_cap
 		s64 m_lockstep_skew = 0; // Lockstep only; written by Start() and Stop()
 		s64 m_lockstep_skew_cur = 0; // Lockstep only; the skew in force, set by the EE at each event test (the handoff reads it)
 		u64 m_idle_spin_ns = 0;
@@ -872,6 +880,7 @@ namespace IopThread
 		detail::Counter m_wakes_sent, m_wakes_dropped, m_stop_checks, m_handoffs, m_lag_spins_idle, m_lag_idle_stall_ns;
 		detail::Counter m_sif_deferred, m_near_waits, m_near_wait_iterations, m_near_wait_ns;
 		detail::Counter m_ee_event_tests, m_ee_ff_wait_loop, m_ee_ff_timeout_loop, m_ee_ff_interpreter;
+		detail::Counter m_rx6h_lag_spin_us[4]; // RX6H: EE, LagSpin by wall time (Stats::rx6h_lag_spin_us)
 
 		// IOP-thread private, with the IOP's counters, on lines of their own. The EE writes m_iop_pos only
 		// under a hold or while stopped.
