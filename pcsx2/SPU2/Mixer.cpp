@@ -518,7 +518,7 @@ namespace
 	}
 } // namespace
 
-void Rx6hSpuLazySync()
+void Rx6hSpuLazySyncImpl()
 {
 	for (int c = 0; c < 2; c++)
 	{
@@ -537,7 +537,7 @@ void Rx6hSpuLazySync()
 	}
 }
 
-void Rx6hSpuLazyReset()
+void Rx6hSpuLazyResetImpl()
 {
 	for (auto& core : s_lazy)
 		for (LazyVoice& L : core)
@@ -857,3 +857,16 @@ void spu2Mix()
 }
 
 MULTI_ISA_UNSHARED_END
+
+// RX6H: as vozes paradas preguicosas sao chamadas de fora do mixer (spu2.cpp, Dma.cpp), fora do namespace do ISA.
+#if !defined(MULTI_ISA_IS_FIRST) || MULTI_ISA_IS_FIRST
+void Rx6hSpuLazySync()
+{
+	MULTI_ISA_SELECT(Rx6hSpuLazySyncImpl)();
+}
+
+void Rx6hSpuLazyReset()
+{
+	MULTI_ISA_SELECT(Rx6hSpuLazyResetImpl)();
+}
+#endif
