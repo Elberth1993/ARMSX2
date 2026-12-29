@@ -1130,7 +1130,8 @@ namespace
 // Quantos ticks seguidos, depois do ultimo calculado, nao fazem nada que se veja de fora do SPU2.
 static u32 SafeTicks(u32 cap, Rx6hProf::Counter& why)
 {
-	if (PlayMode != 0 || Arcade::IsActive())
+	// PlayMode 1 (PCM clone) nao muda nada no SPU2 (so os bits 2, 4 e 8 sao usados); o Mega Man X8 usa o 1.
+	if ((PlayMode & ~1) != 0 || Arcade::IsActive())
 	{
 		why = Rx6hProf::SpuHzPlayMode;
 		return 0;
@@ -1199,7 +1200,7 @@ u32 Rx6hSpuSafeTicksImpl(u32 cap)
 // O bloco de n ticks pode ser calculado voz por voz?
 static bool BlockOk(u32 n)
 {
-	if (n < 2 || PlayMode != 0 || Arcade::IsActive() || s_lazy_mode == 2)
+	if (n < 2 || (PlayMode & ~1) != 0 || Arcade::IsActive() || s_lazy_mode == 2)
 		return false;
 	for (uint c = 0; c < 2; c++)
 	{

@@ -47,7 +47,7 @@ namespace Rx6hProf
 		SpuWalkTicks, // ticks de vozes paradas feitos de leitura em leitura
 		SpuWalkStops, // vezes que a voz parada teve de voltar ao tick a tick no meio do bloco
 		// Horizonte do som em blocos: quem deu o menor valor a cada calculo, e quanto deu.
-		SpuHzPlayMode, // PlayMode != 0 ou arcade
+		SpuHzPlayMode, // PlayMode com bit 2, 4 ou 8, ou arcade
 		SpuHzAdma, // troca de metade do anel de auto-DMA
 		SpuHzIdt, // fim da transferencia simulada
 		SpuHzIrqInput, // IRQA na entrada

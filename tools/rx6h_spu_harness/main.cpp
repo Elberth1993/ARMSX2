@@ -151,6 +151,17 @@ int main(int argc, char** argv)
 		}
 	}
 
+	// SPDIF: o X8 liga o PCM (PlayMode 1); alguns programas ligam o bypass (PlayMode 2/4), que desliga os blocos.
+	{
+		u16 spdif = 0;
+		const u32 q = rr(100);
+		if (prof >= 4 || q < 50)
+			spdif = SPDIF_OUT_PCM;
+		else if (q < 60)
+			spdif = SPDIF_OUT_BYPASS;
+		SPU2write(0x1f900000 | SPDIF_OUT, spdif);
+	}
+
 	uint64_t h_reads = 1469598103934665603ull, h_irq = 1469598103934665603ull;
 	u32 nreads = 0;
 	static u16 alloc[65536];
