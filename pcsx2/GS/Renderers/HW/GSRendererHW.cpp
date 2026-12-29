@@ -14596,11 +14596,17 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 	// RX6H: limpeza por blocos (decisions/2026-12-28-rx6h-ps2-som-e-limpeza.md). Um bloco da memoria do GS
 	// sao 256 bytes seguidos (8x8 pixels de 32 bits, 16x8 de 16 bits), com a grade presa na origem do buffer:
 	// os blocos inteiros dentro do retangulo sao preenchidos de uma vez, as bordas pixel a pixel. Mesmo
-	// resultado na memoria; uma em cada 64 limpezas e conferida pixel a pixel, e se algum pixel nao bater o
+	// resultado na memoria; uma em cada 64 limpezas (todas, com Rx6hBlockClearCheckAll) e conferida pixel a pixel, e se algum pixel nao bater o
 	// atalho e desligado ate o fim da sessao. Chave: [EmuCore/GS] Rx6hBlockClear (padrao ligada).
 	static int s_block_clear = -1;
+	static u32 s_check_mask = 63;
 	if (s_block_clear < 0)
+	{
 		s_block_clear = Host::GetBaseBoolSettingValue("EmuCore/GS", "Rx6hBlockClear", true) ? 1 : 0;
+		// Rodada de validacao: confere todas as limpezas (Rx6hBlockClearCheckAll = true).
+		if (Host::GetBaseBoolSettingValue("EmuCore/GS", "Rx6hBlockClearCheckAll", false))
+			s_check_mask = 0;
+	}
 	const bool is16 = (format == GSLocalMemory::PSM_FMT_16);
 	const int bw = is16 ? 16 : 8;
 	const int xa = (left + bw - 1) & ~(bw - 1), xb = right & ~(bw - 1);
@@ -14638,7 +14644,7 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 		write_pixels(xb, ya, right, yb);
 
 		static u32 s_checks = 0;
-		if ((s_checks++ & 63) == 0)
+		if ((s_checks++ & s_check_mask) == 0)
 		{
 			Rx6hProf::Count(Rx6hProf::GsClearChecks);
 			u64 bad = 0;
