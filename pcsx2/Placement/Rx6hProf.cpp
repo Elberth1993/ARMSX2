@@ -138,7 +138,7 @@ namespace
 	}
 
 	constexpr const char* kCounterNames[Rx6hProf::CounterCount] = {"gs_clear_calls", "gs_clear_fast_pages",
-		"gs_clear_slow_calls", "gs_clear_slow_offset", "gs_clear_slow_px32", "gs_clear_slow_px24", "gs_clear_slow_px16", "gs_clear_checks", "gs_clear_check_bad", "spu_voices_playing", "spu_voices_stopped",
+		"gs_clear_slow_calls", "gs_clear_slow_offset", "gs_clear_slow_px32", "gs_clear_slow_px24", "gs_clear_slow_px16", "gs_clear_checks", "gs_clear_check_bad", "spu_voices_playing", "spu_voices_stopped", "spu_lazy_skipped", "spu_lazy_checks", "spu_lazy_bad",
 		"spu_time_async", "spu_time_read", "spu_time_write", "spu_time_dma", "spu_ticks", "spu_irq"};
 
 	// Uma linha por escrita (a cada 5 s): tempo e os contadores acumulados.

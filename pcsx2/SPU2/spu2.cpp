@@ -70,6 +70,7 @@ void SPU2readDMA4Mem(u16* pMem, u32 size) // size now in 16bit units
 	IOP_SIDE_ASSERT();
 	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	SPU2::FileLog("[%10d] SPU2 readDMA4Mem size %x\n", Cycles, size << 1);
 	Cores[0].DoDMAread(pMem, size);
@@ -80,6 +81,7 @@ void SPU2writeDMA4Mem(u16* pMem, u32 size) // size now in 16bit units
 	IOP_SIDE_ASSERT();
 	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	SPU2::FileLog("[%10d] SPU2 writeDMA4Mem size %x at address %x\n", Cycles, size << 1, Cores[0].TSA);
 
@@ -109,6 +111,7 @@ void SPU2readDMA7Mem(u16* pMem, u32 size)
 	IOP_SIDE_ASSERT();
 	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	SPU2::FileLog("[%10d] SPU2 readDMA7Mem size %x\n", Cycles, size << 1);
 	Cores[1].DoDMAread(pMem, size);
@@ -119,6 +122,7 @@ void SPU2writeDMA7Mem(u16* pMem, u32 size)
 	IOP_SIDE_ASSERT();
 	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	SPU2::FileLog("[%10d] SPU2 writeDMA7Mem size %x at address %x\n", Cycles, size << 1, Cores[1].TSA);
 
@@ -347,6 +351,7 @@ void SPU2::InternalReset(bool psxmode)
 
 void SPU2::Reset(bool psxmode)
 {
+	Rx6hSpuLazyReset(); // RX6H: vozes paradas preguicosas
 	InternalReset(psxmode);
 	UpdateSampleRate();
 }
@@ -547,6 +552,7 @@ void SPU2write(u32 rmem, u16 value)
 
 	Rx6hProf::Count(Rx6hProf::SpuTimeWrite); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	if (rmem >> 16 == 0x1f80)
 		Cores[0].WriteRegPS1(rmem, value);
@@ -587,6 +593,7 @@ s32 SPU2freeze(FreezeAction mode, freezeData* data)
 	switch (mode)
 	{
 		case FreezeAction::Load:
+			Rx6hSpuLazyReset(); // RX6H: vozes paradas preguicosas
 			return SPU2Savestate::ThawIt(spud);
 		case FreezeAction::Save:
 			return SPU2Savestate::FreezeIt(spud);

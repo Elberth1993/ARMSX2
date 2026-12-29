@@ -646,6 +646,9 @@ extern s16 _spu2mem[0x200000 / sizeof(s16)];
 extern int PlayMode;
 
 extern void SetIrqCall(int core);
+// RX6H: vozes paradas preguicosas (Mixer.cpp)
+extern void Rx6hSpuLazySync();
+extern void Rx6hSpuLazyReset();
 extern void SetIrqCallDMA(int core);
 extern void ClearIrqCallDMA(); // Forgets the interrupts that wait for the end of a DMA.
 extern void StartVoices(int core, u32 value);

@@ -156,6 +156,7 @@ void V_Core::StartADMAWrite(u16* pMem, u32 sz)
 
 	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	if (SPU2::MsgAutoDMA())
 	{
@@ -219,6 +220,7 @@ void V_Core::PlainDMAWrite(u16* pMem, u32 size)
 
 	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	ReadSize = size;
 	IsDMARead = false;
@@ -437,6 +439,7 @@ void V_Core::DoDMAread(u16* pMem, u32 size)
 {
 	Rx6hProf::Count(Rx6hProf::SpuTimeDma); // RX6H: medidor
 	TimeUpdate(psxRegs.cycle);
+	Rx6hSpuLazySync(); // RX6H: vozes paradas preguicosas
 
 	DMARPtr = pMem;
 	ActiveTSA = TSA & 0xfffff;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Host/AudioStream.h"
+#include "Host.h"
 #include "Placement/Rx6hProf.h"
 #include "common/ARCADE.h"
 #include "SPU2/Debug.h"
@@ -439,6 +440,180 @@ static __forceinline bool MixVoice(uint coreidx, uint voiceidx, const IrqWatch& 
 	return playing;
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// RX6H: vozes paradas preguicosas (decisions/2026-12-28-rx6h-ps2-som-e-limpeza.md).
+// Uma voz parada continua andando pela memoria (MixVoice), mas so muda algo que o jogo ve (NAX, ENDX, LoopStartA,
+// LoopFlags) quando le uma palavra nova: o tick em que (DecPosWrite - DecPosRead) cai para 12 ou menos. Entre esses
+// ticks so SP e DecPosRead andam, e isso tem conta fechada. Entao a voz so e processada nesse tick (com a memoria do
+// proprio tick, o mesmo codigo de sempre) e nos outros e pulada. Nao vale com IRQ ligado em qualquer core, voz
+// modulada, volume deslizando, ou bloco atual numa area que o mixer escreve a cada tick (0x400-0x1FFF e o reverb);
+// qualquer escrita de registro ou DMA (SPU2write, Dma.cpp) materializa tudo e o proximo tick volta ao normal.
+// Chaves: [EmuCore/SPU2] Rx6hLazyVoices (padrao ligada) e Rx6hLazyVoicesCheck (processa tudo como antes e confere
+// o modelo a cada tick, contando as diferencas).
+namespace
+{
+	struct LazyVoice
+	{
+		bool valid;
+		bool never; // pitch 0 com buffer cheio: nada acontece ate a proxima escrita
+		u32 t0; // tick em cujo inicio valem sp0 e rd0
+		u32 next; // proximo tick em que a voz le uma palavra nova
+		u64 sp0;
+		u32 rd0;
+	};
+	LazyVoice s_lazy[2][V_Core::NumVoices];
+	int s_lazy_mode = -1; // 0 desligado, 1 ligado, 2 conferencia
+
+	__forceinline u32 LazyPitch(const V_Voice& vc)
+	{
+		return std::min<u32>(vc.Pitch, 0x3FFF);
+	}
+
+	// SP e DecPosRead no inicio do tick t.
+	__forceinline void LazyAt(const V_Voice& vc, const LazyVoice& L, u32 t, s32& sp, u32& rd)
+	{
+		const u64 total = L.sp0 + static_cast<u64>(LazyPitch(vc)) * static_cast<u32>(t - L.t0);
+		sp = static_cast<s32>(total & 0xfff);
+		rd = L.rd0 + static_cast<u32>(total >> 12);
+	}
+
+	__forceinline bool LazyRisky(u32 block)
+	{
+		if (block >= 0x400 && block < 0x2000)
+			return true;
+		for (int c = 0; c < 2; c++)
+			if (Cores[c].FxEnable && block >= (Cores[c].EffectsStartA & 0xFFFF8) && block <= Cores[c].EffectsEndA)
+				return true;
+		return false;
+	}
+
+	// Estado depois do tick t-1 vira a base; calcula o proximo tick de leitura.
+	__forceinline void LazyRebase(const V_Voice& vc, LazyVoice& L, u32 t)
+	{
+		L.valid = true;
+		L.never = false;
+		L.t0 = t;
+		L.sp0 = static_cast<u64>(static_cast<u32>(vc.SP));
+		L.rd0 = vc.DecPosRead;
+		if (LazyRisky(vc.NextA & 0xFFFF8))
+		{
+			L.next = t;
+			return;
+		}
+		const s32 need = static_cast<s32>(vc.DecPosWrite - vc.DecPosRead) - 12;
+		const u32 p = LazyPitch(vc);
+		if (need <= 0)
+			L.next = t;
+		else if (p == 0)
+			L.never = true;
+		else
+			L.next = t + static_cast<u32>((static_cast<u64>(need) * 4096 - L.sp0 + p - 1) / p);
+	}
+
+	__forceinline bool LazyEligible(const V_Voice& vc, const IrqWatch& irq)
+	{
+		return irq.a[0] == 0xFFFFFFFFu && irq.a[1] == 0xFFFFFFFFu && vc.ADSR.Phase <= V_ADSR::PHASE_STOPPED &&
+			   !vc.Modulated && !vc.Volume.Left.Enable && !vc.Volume.Right.Enable && vc.SP >= 0;
+	}
+} // namespace
+
+void Rx6hSpuLazySync()
+{
+	for (int c = 0; c < 2; c++)
+	{
+		for (int v = 0; v < V_Core::NumVoices; v++)
+		{
+			LazyVoice& L = s_lazy[c][v];
+			if (!L.valid)
+				continue;
+			if (s_lazy_mode == 1)
+			{
+				V_Voice& vc = Cores[c].Voices[v];
+				LazyAt(vc, L, Cycles + 1, vc.SP, vc.DecPosRead);
+			}
+			L.valid = false;
+		}
+	}
+}
+
+void Rx6hSpuLazyReset()
+{
+	for (auto& core : s_lazy)
+		for (LazyVoice& L : core)
+			L.valid = false;
+}
+
+// Devolve true se a voz foi tratada aqui (parada e pulada, ou processada e rebaseada).
+static __forceinline bool LazyMixVoice(uint coreidx, uint voiceidx, const IrqWatch& irq, StereoOut32& voiceOut, bool& playing)
+{
+	if (s_lazy_mode < 0)
+	{
+		s_lazy_mode = Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoices", true) ?
+						  (Host::GetBaseBoolSettingValue("EmuCore/SPU2", "Rx6hLazyVoicesCheck", false) ? 2 : 1) : 0;
+	}
+	if (s_lazy_mode == 0)
+		return false;
+
+	V_Core& thiscore(Cores[coreidx]);
+	V_Voice& vc(thiscore.Voices[voiceidx]);
+	LazyVoice& L = s_lazy[coreidx][voiceidx];
+	const u32 t = Cycles;
+
+	if (!LazyEligible(vc, irq))
+	{
+		if (L.valid)
+		{
+			if (s_lazy_mode == 1)
+				LazyAt(vc, L, t, vc.SP, vc.DecPosRead);
+			L.valid = false;
+		}
+		return false;
+	}
+
+	const bool quiet = L.valid && (L.never || static_cast<s32>(t - L.next) < 0);
+
+	if (s_lazy_mode == 2)
+	{
+		// Conferencia: o codigo de sempre manda; o modelo tem de bater com ele.
+		const u32 nexta = vc.NextA, lsa = vc.LoopStartA, wr = vc.DecPosWrite, endx = thiscore.Regs.ENDX;
+		const s8 flags = vc.LoopFlags;
+		if (L.valid)
+		{
+			Rx6hProf::Count(Rx6hProf::SpuLazyChecks);
+			s32 sp;
+			u32 rd;
+			LazyAt(vc, L, t, sp, rd);
+			if (sp != vc.SP || rd != vc.DecPosRead)
+				Rx6hProf::Count(Rx6hProf::SpuLazyBad);
+		}
+		playing = MixVoice(coreidx, voiceidx, irq, voiceOut);
+		if (quiet && (vc.NextA != nexta || vc.LoopStartA != lsa || vc.DecPosWrite != wr || thiscore.Regs.ENDX != endx ||
+						 vc.LoopFlags != flags))
+			Rx6hProf::Count(Rx6hProf::SpuLazyBad);
+		LazyRebase(vc, L, t + 1);
+		return true;
+	}
+
+	if (quiet)
+	{
+		// Nada que o jogo ve muda neste tick; so a copia da voz 1 e 3 na memoria, que e 0 numa voz parada.
+		Rx6hProf::Count(Rx6hProf::SpuLazySkipped);
+		if (voiceidx == 1)
+			spu2M_WriteFast(((0 == coreidx) ? 0x400 : 0xc00) + OutPos, 0, irq);
+		else if (voiceidx == 3)
+			spu2M_WriteFast(((0 == coreidx) ? 0x600 : 0xe00) + OutPos, 0, irq);
+		playing = false;
+		return true;
+	}
+
+	if (L.valid)
+		LazyAt(vc, L, t, vc.SP, vc.DecPosRead);
+	playing = MixVoice(coreidx, voiceidx, irq, voiceOut);
+	LazyRebase(vc, L, t + 1);
+	return true;
+}
+
 static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx, const IrqWatch& irq)
 {
 	V_Core& thiscore(Cores[coreidx]);
@@ -454,7 +629,10 @@ static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx, c
 	for (uint voiceidx = 0; voiceidx < V_Core::NumVoices; ++voiceidx)
 	{
 		StereoOut32 VVal;
-		if (!MixVoice(coreidx, voiceidx, irq, VVal))
+		bool playing;
+		if (!LazyMixVoice(coreidx, voiceidx, irq, VVal, playing)) // RX6H: vozes paradas preguicosas
+			playing = MixVoice(coreidx, voiceidx, irq, VVal);
+		if (!playing)
 		{
 			Rx6hProf::Count(Rx6hProf::SpuVoicesStopped); // RX6H: medidor
 			continue;
@@ -471,7 +649,10 @@ static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx, c
 	for (uint voiceidx = 0; voiceidx < V_Core::NumVoices; ++voiceidx)
 	{
 		StereoOut32 VVal;
-		if (!MixVoice(coreidx, voiceidx, irq, VVal))
+		bool playing;
+		if (!LazyMixVoice(coreidx, voiceidx, irq, VVal, playing)) // RX6H: vozes paradas preguicosas
+			playing = MixVoice(coreidx, voiceidx, irq, VVal);
+		if (!playing)
 			continue;
 
 		// Note: Results from MixVoice are ranged at 16 bits.
