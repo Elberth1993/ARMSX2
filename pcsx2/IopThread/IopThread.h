@@ -324,6 +324,14 @@ namespace IopThread
 		/// (EEsCycle, EEoCycle) from the IOP's position, which a savestate or a mode change reads.
 		std::function<void()> on_hold_acquired;
 
+		/// Optional. RX6H: IOP thread, between the slices of a hold taken for a SIF channel stop (`channel` 0 or 1): true once
+		/// that channel's transfer is over, and the hold is then granted with the IOP still behind the EE's cycle. Empty means
+		/// every hold runs the IOP up to the EE's cycle.
+		std::function<bool(u32 channel)> sif_stop_done;
+		/// With sif_stop_done. RX6H: IOP thread, asked before it: true once the hold must run the IOP up to the EE's cycle after
+		/// all (a call to the memory card server is in progress at `iop_pos`).
+		std::function<bool(u64 iop_pos)> sif_stop_full;
+
 		/// Asked every kSpinCheckInterval iterations of the lag wait and of a wait for room in the E2I ring,
 		/// whose callers can return to the event test. True makes the spin give up: the emulator passes
 		/// VMManager::GetState() being Stopping or Shutdown. A hold never asks.
@@ -406,6 +414,13 @@ namespace IopThread
 		// RX6H: holds the IOP thread answered, the EE cycles it was behind when each came (sum), and the time it took to catch up (sum)
 		u64 rx6h_hold_entries, rx6h_hold_behind_cycles, rx6h_hold_catchup_ns;
 		u64 rx6h_ev_behind_cycles, rx6h_ev_behind_samples; // RX6H: one event test in 64: how far the IOP's published position was behind the EE (sum), and how many
+		// RX6H: lag bounds asked at event tests (EE), by the rule that made them tight (LagRule); the last is no rule (the bound was L)
+		u64 rx6h_rule[LagRule::kCount + 1];
+		// RX6H: lag spins whose event test was reached by a fast-forward, and their wall time (EE)
+		u64 rx6h_lag_spins_ff, rx6h_lag_stall_ns_ff;
+		// RX6H: SIF stop holds (EE) granted with the IOP still behind the EE, those granted at the EE's cycle, and the EE cycles left unrun (sum)
+		u64 rx6h_sifstop_partial, rx6h_sifstop_full, rx6h_sifstop_saved_cycles;
+		u64 rx6h_sifstop_mc_full; // RX6H: SIF stop holds (IOP thread) made full by Params::sif_stop_full; in rx6h_sifstop_full too
 	};
 
 	namespace detail
@@ -540,9 +555,16 @@ namespace IopThread
 		/// The bound in force at an event test at `cycle`: L, or the tight bound while a rule holds (IopLagRules.h).
 		__fi s64 LagBound(u64 cycle)
 		{
-			if (!m_rules.Live(m_lag)) [[likely]]
-				return m_lag;
-			return m_rules.Bound(cycle, m_ev_idle, m_streams.load(std::memory_order_relaxed), m_ev_frame, m_lag);
+			s64 bound = m_lag;
+			u32 rule = LagRule::kCount; // RX6H: no rule
+			if (m_rules.Live(m_lag)) [[unlikely]]
+			{
+				bound = m_rules.Bound(cycle, m_ev_idle, m_streams.load(std::memory_order_relaxed), m_ev_frame, m_lag);
+				if (m_rules.LastRule() >= 0)
+					rule = static_cast<u32>(m_rules.LastRule());
+			}
+			m_rx6h_rule[rule].Add();
+			return bound;
 		}
 
 		/// CheckLag with the bound given. The fast path is the same: one compare against the last position seen.
@@ -709,6 +731,20 @@ namespace IopThread
 		void NoteEeMailboxAccess(u64 cycle) { m_rules.OnMailboxAccess(cycle); }
 		/// The EE read the status of a SIF DMA channel that is running.
 		void NoteEePoll(u64 cycle) { m_rules.OnEePoll(cycle); }
+		/// RX6H: EE thread, inside a SIF stop hold: where the hold left the IOP, against the EE's cycle.
+		void CountSifStop(u64 ee_cycle)
+		{
+			const u64 pos = PublishedPos();
+			if (ee_cycle > pos)
+			{
+				m_rx6h_sifstop_partial.Add();
+				m_rx6h_sifstop_saved_cycles.Add(ee_cycle - pos);
+			}
+			else
+			{
+				m_rx6h_sifstop_full.Add();
+			}
+		}
 		/// What the IOP's devices are doing now (StreamBit bits); written by the IOP thread, read by the EE for LagRule::Stream.
 		u32 Streams() const { return m_streams.load(std::memory_order_relaxed); }
 		s32 Lag() const { return static_cast<s32>(m_lag); }
@@ -769,7 +805,7 @@ namespace IopThread
 		// ---- EE thread: the waits
 		bool LagSpin(u64 cycle, s64 bound, bool near_bound);
 		bool WaitForE2ISpace(u64 stamp, u16 kind, u32 arg);
-		void AcquireHold(HoldKind kind);
+		void AcquireHold(HoldKind kind, u32 sif_stop = 0);
 		void ReleaseHold();
 		void ServeCall();
 		void WakeAfterPublish(u64 cycle);
@@ -812,6 +848,7 @@ namespace IopThread
 			std::atomic<u64> wm{0}; // ee_wm
 			std::atomic<u64> hold_target{kNoHold};
 			std::atomic<u32> hold_gen{0};
+			std::atomic<u32> hold_sif_stop{0}; // RX6H: the SIF channel + 1 whose stop the hold is for, 0 for any other hold
 			std::atomic<bool> spinning{false}; // ee_spinning
 			std::atomic<bool> shutdown{false};
 			std::atomic<u64> req_seq{0}; // Lockstep: the number of the request
@@ -893,6 +930,10 @@ namespace IopThread
 		detail::Counter m_ee_event_tests, m_ee_ff_wait_loop, m_ee_ff_timeout_loop, m_ee_ff_interpreter;
 		detail::Counter m_rx6h_lag_spin_us[4]; // RX6H: EE, LagSpin by wall time (Stats::rx6h_lag_spin_us)
 		detail::Counter m_rx6h_ev_behind_cycles, m_rx6h_ev_behind_samples; // RX6H: EE, NoteEventTest
+		detail::Counter m_rx6h_rule[LagRule::kCount + 1]; // RX6H: EE, LagBound (Stats::rx6h_rule)
+		detail::Counter m_rx6h_lag_spins_ff, m_rx6h_lag_stall_ns_ff; // RX6H: EE, LagSpin
+		detail::Counter m_rx6h_sifstop_partial, m_rx6h_sifstop_full, m_rx6h_sifstop_saved_cycles; // RX6H: EE, CountSifStop
+		detail::Counter m_rx6h_sifstop_mc_full; // RX6H: IOP thread, TryHold
 
 		// IOP-thread private, with the IOP's counters, on lines of their own. The EE writes m_iop_pos only
 		// under a hold or while stopped.
@@ -916,10 +957,11 @@ namespace IopThread
 	class ScopedHold
 	{
 	public:
-		explicit ScopedHold(Thread& thread, HoldKind kind = HoldKind::Lifecycle)
+		/// `sif_stop`: RX6H, the SIF channel + 1 whose stop the hold is for (Params::sif_stop_done), 0 for any other hold.
+		explicit ScopedHold(Thread& thread, HoldKind kind = HoldKind::Lifecycle, u32 sif_stop = 0)
 			: m_thread(thread)
 		{
-			thread.AcquireHold(kind);
+			thread.AcquireHold(kind, sif_stop);
 		}
 
 		~ScopedHold() { m_thread.ReleaseHold(); }

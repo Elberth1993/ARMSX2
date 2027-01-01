@@ -150,6 +150,7 @@ namespace IopThread
 		m_ee.wm.store(m_ee_wm_local, std::memory_order_relaxed);
 		m_ee.hold_target.store(kNoHold, std::memory_order_relaxed);
 		m_ee.hold_gen.store(0, std::memory_order_relaxed);
+		m_ee.hold_sif_stop.store(0, std::memory_order_relaxed);
 		m_ee.spinning.store(false, std::memory_order_relaxed);
 		m_ee.shutdown.store(false, std::memory_order_relaxed);
 		m_ee.req_seq.store(0, std::memory_order_relaxed);
@@ -176,6 +177,14 @@ namespace IopThread
 		m_rx6h_ev_behind_samples.Reset();
 		m_rx6h_hold_behind_cycles.Reset();
 		m_rx6h_hold_catchup_ns.Reset();
+		for (detail::Counter& c : m_rx6h_rule)
+			c.Reset();
+		m_rx6h_lag_spins_ff.Reset();
+		m_rx6h_lag_stall_ns_ff.Reset();
+		m_rx6h_sifstop_partial.Reset();
+		m_rx6h_sifstop_full.Reset();
+		m_rx6h_sifstop_saved_cycles.Reset();
+		m_rx6h_sifstop_mc_full.Reset();
 
 		// A hold that is live when the thread starts keeps it stopped: the IOP comes up held at the
 		// position it was given, so there is nothing to catch up and it touches nothing.
@@ -455,10 +464,12 @@ namespace IopThread
 		// that reads the same before and after the target is the one that target was stored with.
 		u64 target;
 		u32 gen;
+		u32 sif_stop; // RX6H: stored before the target, like the generation
 		for (;;)
 		{
 			const u32 before = m_ee.hold_gen.load(std::memory_order_acquire);
 			target = m_ee.hold_target.load(std::memory_order_acquire);
+			sif_stop = m_ee.hold_sif_stop.load(std::memory_order_relaxed);
 			gen = m_ee.hold_gen.load(std::memory_order_relaxed);
 			if (gen == before)
 				break;
@@ -479,7 +490,25 @@ namespace IopThread
 			ApplyDueItems();
 			if (static_cast<s64>(target - m_iop_pos) <= 0)
 				break;
-			RunOneSlice(std::min(target, m_e2i.NextStamp()));
+			u64 to = std::min(target, m_e2i.NextStamp());
+			// RX6H: a SIF stop ends as soon as the transfer is over (Params::sif_stop_done), so it catches up in short slices.
+			if (sif_stop != 0 && m_params.sif_stop_done)
+			{
+				if (m_params.sif_stop_full && m_params.sif_stop_full(m_iop_pos))
+				{
+					m_rx6h_sifstop_mc_full.Add();
+					sif_stop = 0; // a full hold from here on
+				}
+				else if (m_params.sif_stop_done(sif_stop - 1))
+				{
+					break;
+				}
+				else
+				{
+					to = std::min(to, m_iop_pos + kDefaultLag);
+				}
+			}
+			RunOneSlice(to);
 		}
 		ApplyKicks();
 		m_rx6h_hold_entries.Add();
@@ -735,6 +764,11 @@ namespace IopThread
 		m_lag_spin_iterations.Add(iterations);
 		m_lag_stall_ns.Add(stall_ns);
 		m_rx6h_lag_spin_us[stall_ns < 20'000 ? 0 : stall_ns < 100'000 ? 1 : stall_ns < 500'000 ? 2 : 3].Add();
+		if (m_ev_idle)
+		{
+			m_rx6h_lag_spins_ff.Add();
+			m_rx6h_lag_stall_ns_ff.Add(stall_ns);
+		}
 		if (found_parked)
 		{
 			m_lag_spins_parked.Add();
@@ -847,7 +881,7 @@ namespace IopThread
 		return queued;
 	}
 
-	void Thread::AcquireHold(HoldKind kind)
+	void Thread::AcquireHold(HoldKind kind, u32 sif_stop)
 	{
 		// The IOP is already stopped for a hold taken inside another, inside a CallOnEE function, in
 		// Lockstep (it only runs while the EE is in a handoff) and with no thread running, so those
@@ -871,6 +905,7 @@ namespace IopThread
 		// opposite order, so a target it sees carries the generation that went with it.
 		const u32 gen = ++m_hold_gen_local;
 		m_ee.hold_gen.store(gen, std::memory_order_relaxed);
+		m_ee.hold_sif_stop.store(sif_stop, std::memory_order_relaxed);
 		m_ee.hold_target.store(cycle, std::memory_order_release);
 		m_hold_requested = true;
 		m_hold_pending = true;
@@ -1202,6 +1237,14 @@ namespace IopThread
 		s.rx6h_ev_behind_samples = m_rx6h_ev_behind_samples.Get();
 		s.rx6h_hold_behind_cycles = m_rx6h_hold_behind_cycles.Get();
 		s.rx6h_hold_catchup_ns = m_rx6h_hold_catchup_ns.Get();
+		for (u32 i = 0; i <= LagRule::kCount; i++)
+			s.rx6h_rule[i] = m_rx6h_rule[i].Get();
+		s.rx6h_lag_spins_ff = m_rx6h_lag_spins_ff.Get();
+		s.rx6h_lag_stall_ns_ff = m_rx6h_lag_stall_ns_ff.Get();
+		s.rx6h_sifstop_partial = m_rx6h_sifstop_partial.Get();
+		s.rx6h_sifstop_full = m_rx6h_sifstop_full.Get();
+		s.rx6h_sifstop_saved_cycles = m_rx6h_sifstop_saved_cycles.Get();
+		s.rx6h_sifstop_mc_full = m_rx6h_sifstop_mc_full.Get();
 		s.items_applied = m_items_applied.Get();
 		s.parks = m_parks.Get();
 		s.holds_entered = m_holds_entered.Get();

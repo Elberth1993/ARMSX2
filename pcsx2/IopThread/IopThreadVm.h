@@ -161,6 +161,8 @@ namespace IopThread
 	/// the transfer scheduled meanwhile instead of letting the stop cancel it. False, and nothing done, in Off, with no IOP thread, with the
 	/// IOP already stopped (a hold, a CallOnEE function), and in Lockstep without a skew or with that channel's holds off (the skew test arms
 	/// that defer the pump).
+	/// RX6H: with Rx6hSifStopPartial the Threaded hold ends as soon as that channel's transfer is over, with the IOP still behind.
+	/// A call to the memory card server in progress keeps the full hold.
 	bool SyncIopForSifChannelStop(u32 channel);
 
 	/// Any thread. For a host thread that calls into IOP state directly and cannot take a hold (the

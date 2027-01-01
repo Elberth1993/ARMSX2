@@ -214,7 +214,10 @@ namespace
 		"iop_ee_event_tests", "iop_parks", "iop_idle_ns", "iop_slices", "iop_items_applied", "iop_idle_waits", "iop_sif_ee_pumps",
 		"iop_sif_deferred", "iop_hold_requests", "iop_spin_lt20us", "iop_spin_20_100us", "iop_spin_100_500us", "iop_spin_ge500us",
 		"iop_hold_entries", "iop_hold_behind_cycles", "iop_hold_catchup_ns",
-		"iop_ee_ff_wait_loop", "iop_ee_ff_timeout_loop", "iop_ee_ff_interpreter", "iop_ev_behind_cycles", "iop_ev_behind_samples"};
+		"iop_ee_ff_wait_loop", "iop_ee_ff_timeout_loop", "iop_ee_ff_interpreter", "iop_ev_behind_cycles", "iop_ev_behind_samples",
+		"iop_rule_window", "iop_rule_idle_out", "iop_rule_idle_any", "iop_rule_stream", "iop_rule_boot", "iop_rule_mailbox",
+		"iop_rule_poll", "iop_rule_none", "iop_lag_spins_ff", "iop_lag_stall_ns_ff", "iop_sifstop_partial", "iop_sifstop_full",
+		"iop_sifstop_saved_cycles", "iop_sifstop_mc_full"};
 	constexpr const char* kRuleNames[IopThread::LagRule::kCount] = {"window", "idle_out", "idle_any", "stream", "boot", "mailbox", "poll"};
 
 	void WriteExtraHeader(FILE* f)
@@ -245,7 +248,11 @@ namespace
 			s.slices, s.items_applied, s.idle_waits, s.sif_ee_pumps, s.sif_deferred, s.hold_requests, s.rx6h_lag_spin_us[0],
 			s.rx6h_lag_spin_us[1], s.rx6h_lag_spin_us[2], s.rx6h_lag_spin_us[3],
 			s.rx6h_hold_entries, s.rx6h_hold_behind_cycles, s.rx6h_hold_catchup_ns,
-			s.ee_ff_wait_loop, s.ee_ff_timeout_loop, s.ee_ff_interpreter, s.rx6h_ev_behind_cycles, s.rx6h_ev_behind_samples};
+			s.ee_ff_wait_loop, s.ee_ff_timeout_loop, s.ee_ff_interpreter, s.rx6h_ev_behind_cycles, s.rx6h_ev_behind_samples,
+			s.rx6h_rule[0], s.rx6h_rule[1], s.rx6h_rule[2], s.rx6h_rule[3], s.rx6h_rule[4], s.rx6h_rule[5], s.rx6h_rule[6],
+			s.rx6h_rule[7], s.rx6h_lag_spins_ff, s.rx6h_lag_stall_ns_ff, s.rx6h_sifstop_partial, s.rx6h_sifstop_full,
+			s.rx6h_sifstop_saved_cycles, s.rx6h_sifstop_mc_full};
+		static_assert(std::size(s.rx6h_rule) == 8);
 		static_assert(std::size(iop) == std::size(kIopNames));
 		for (const u64 v : iop)
 			std::fprintf(f, ",%llu", static_cast<unsigned long long>(v));
@@ -355,6 +362,38 @@ namespace
 #endif
 	}
 
+	// Marcas de tempo: a cada escrita, quantas amostras cada thread tinha gravado, para fatiar o perfil por tempo. Um par de
+	// colunas por posicao de s_slots (vazio se a posicao nao esta em uso); o nome e o do arquivo .bin, sem a extensao.
+	void WriteMarks()
+	{
+		char path[64];
+		std::snprintf(path, sizeof(path), "%s/marcas.csv", kDir);
+		static bool s_header_done = false;
+		FILE* f = std::fopen(path, "a");
+		if (!f)
+			return;
+		if (!std::exchange(s_header_done, true))
+		{
+			std::fprintf(f, "t_ms,frame");
+			for (int i = 0; i < kSlots; i++)
+				std::fprintf(f, ",nome_%d,count_%d", i, i);
+			std::fprintf(f, "\n");
+		}
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		std::fprintf(f, "%lld,%u", static_cast<long long>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000,
+			static_cast<unsigned>(g_FrameCount));
+		for (const Slot& s : s_slots)
+		{
+			if (s.used.load(std::memory_order_acquire))
+				std::fprintf(f, ",%s_%ld,%zu", s.name, s.tid, s.written);
+			else
+				std::fprintf(f, ",,");
+		}
+		std::fprintf(f, "\n");
+		std::fclose(f);
+	}
+
 	void FlushAll()
 	{
 		std::unique_lock lock(s_write_mutex);
@@ -363,6 +402,7 @@ namespace
 		for (Slot& s : s_slots)
 			if (s.used.load(std::memory_order_acquire))
 				Flush(s);
+		WriteMarks();
 		char path[64];
 		std::snprintf(path, sizeof(path), "%s/maps.txt", kDir);
 		CopyFile("/proc/self/maps", path);

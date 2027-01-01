@@ -226,6 +226,9 @@ namespace IopThread
 		// control word has the core's bit set while the game streams audio into that core, the drive is busy while a read or a
 		// seek is running, and the memory card server has a call in progress; all are IOP-owned state the IOP thread reads
 		// without a lock.
+		// RX6H: the StreamBit bits the IOP publishes ([EmuCore/Speedhacks] Rx6hIopStreamBits), set before the IOP thread starts.
+		u32 s_rx6h_stream_bits = ~0u;
+
 		u32 SampleDeviceStreams(u64 iop_pos)
 		{
 			u32 bits = 0;
@@ -237,7 +240,18 @@ namespace IopThread
 				bits |= StreamBit::CdvdBusy;
 			if (McServerCallInProgress(iop_pos))
 				bits |= StreamBit::McServerCall;
-			return bits;
+			return bits & s_rx6h_stream_bits;
+		}
+
+		// RX6H: whether the transfer on a SIF channel is over for a stop (Params::sif_stop_done, IOP thread during a hold): the
+		// EE's completion interrupt is scheduled and the IOP side is not in the middle of anything. Both are written by this
+		// thread, or by the pump the EE runs for it while it waits in CallOnEE.
+		bool SifStopDone(u32 channel)
+		{
+			if (!(cpuRegs.interrupt & (1u << (channel == 0 ? DMAC_SIF0 : DMAC_SIF1))))
+				return false;
+			const _sif& sif = (channel == 0) ? sif0 : sif1;
+			return !sif.iop.busy || (sif.iop.counter <= 0 && sif.fifo.size < 4);
 		}
 
 		Params MakeParams()
@@ -251,6 +265,15 @@ namespace IopThread
 			// a IOP 20% do tempo; o anel tem meia volta de 256 amostras (5,3 ms), entao um limite de alguns decimos de ms
 			// ainda chega bem antes de o SPU2 repetir o anel.
 			params.rules.tight = ClampLag(Host::GetBaseIntSettingValue("EmuCore/Speedhacks", "Rx6hIopTightLag", params.rules.tight));
+			// RX6H: quais regras ficam ligadas ([EmuCore/Speedhacks] Rx6hIopLagRules, bits de LagRule; -1, o padrao, = DefaultRules).
+			{
+				const s32 mask = Host::GetBaseIntSettingValue("EmuCore/Speedhacks", "Rx6hIopLagRules", -1);
+				if (mask >= 0)
+					params.rules.mask = static_cast<u32>(mask) & LagRule::kAll;
+			}
+			// RX6H: quais bits de StreamBit a IOP publica para a regra Stream ([EmuCore/Speedhacks] Rx6hIopStreamBits; -1, o
+			// padrao, = todos). Serve para tirar so o auto-DMA do SPU2 e manter a chamada ao servidor de memory card.
+			s_rx6h_stream_bits = static_cast<u32>(Host::GetBaseIntSettingValue("EmuCore/Speedhacks", "Rx6hIopStreamBits", -1));
 			params.start_frame = g_FrameCount;
 			if (params.rules.mask & LagRule::Bit(LagRule::Stream))
 				params.sample_streams = SampleDeviceStreams;
@@ -268,9 +291,18 @@ namespace IopThread
 				const bool ok = (w == 2 * kEeWaitCycles || w == 4 * kEeWaitCycles) && params.lag >= 4 * w && params.rules.tight >= 4 * w;
 				g_rx6h_ee_wait_cycles = (s_mode == IopThreadMode::Threaded && ok) ? w : kEeWaitCycles;
 			}
-			Console.WriteLn("IOP thread: RX6H slice cap %lld EE cycles, tight lag %d, EE event horizon %d, defer SIF %d",
+			// RX6H: [EmuCore/Speedhacks] Rx6hSifStopPartial = true: a pausa da parada de um canal SIF (SyncIopForSifChannelStop)
+			// leva a IOP so ate a transferencia acabar, e nao ate o ciclo da EE.
+			const bool sif_stop_partial = s_mode == IopThreadMode::Threaded &&
+				Host::GetBaseBoolSettingValue("EmuCore/Speedhacks", "Rx6hSifStopPartial", false);
+			if (sif_stop_partial)
+			{
+				params.sif_stop_done = SifStopDone;
+				params.sif_stop_full = McServerCallInProgress;
+			}
+			Console.WriteLn("IOP thread: RX6H slice cap %lld EE cycles, tight lag %d, EE event horizon %d, defer SIF %d, lag rules 0x%02x, stream bits 0x%x, SIF stop partial %d",
 				static_cast<long long>(params.rx6h_slice_cap), static_cast<int>(params.rules.tight), static_cast<int>(g_rx6h_ee_wait_cycles),
-				EmuConfig.Speedhacks.iopThreadDeferSif ? 1 : 0);
+				EmuConfig.Speedhacks.iopThreadDeferSif ? 1 : 0, params.rules.mask, s_rx6h_stream_bits, sif_stop_partial ? 1 : 0);
 			params.idle_spin_ns = s_idle_spin_ns;
 			// RX6H: [EmuCore/Speedhacks] Rx6hIopWaitSpin = true keeps the idle IOP thread watching instead of going to sleep: the
 			// IOPForWork policy is forced to Spin (released by ResetWaitPolicy at VM shutdown) and the watch lasts 50 ms, so a
@@ -852,7 +884,9 @@ namespace IopThread
 		{
 			// The IOP runs up to the EE's cycle and stops; the hold ends with the scope. What it did on the way, the IOP-started pump
 			// included, ran on this thread (the hold's spin serves it) before the scope ended.
-			ScopedHold hold(g_thread, HoldKind::Emulation);
+			// RX6H: with Rx6hSifStopPartial the IOP stops as soon as this channel's transfer is over (SifStopDone).
+			ScopedHold hold(g_thread, HoldKind::Emulation, channel + 1);
+			g_thread.CountSifStop(cpuRegs.cycle);
 			return true;
 		}
 		// Lockstep: the IOP is current already unless a skew keeps it behind, and then only the holds variant catches it up at an EE event
